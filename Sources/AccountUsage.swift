@@ -20,8 +20,8 @@ struct Spend: Codable {
     let label: String
 }
 /// Every provider the bridge can read, in display order. Claude and Codex always show.
-let providerOrder = ["claude", "codex", "gemini", "copilot", "cursor", "antigravity", "openai-api", "anthropic-api"]
-let providerNames = ["claude": "Claude", "codex": "Codex", "gemini": "Gemini", "copilot": "Copilot", "cursor": "Cursor", "antigravity": "Antigravity",
+let providerOrder = ["claude", "codex", "gemini", "copilot", "cursor", "antigravity", "neon", "openai-api", "anthropic-api"]
+let providerNames = ["claude": "Claude", "codex": "Codex", "gemini": "Gemini", "copilot": "Copilot", "cursor": "Cursor", "antigravity": "Antigravity", "neon": "Neon",
                      "openai-api": "OpenAI API", "anthropic-api": "Anthropic API"]
 struct LocalTokens: Codable {
     let fiveHourTokens: Int

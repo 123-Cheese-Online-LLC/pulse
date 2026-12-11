@@ -520,22 +520,25 @@ struct AddKeysView: View {
     @State private var status: String?
     @State private var saved: Set<String> = []
     @State private var showKeys = false
+    @State private var showNeon = false
+    @State private var neonKey = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("AI tools").font(.system(size: 12, weight: .semibold))
-            Text("Pulse finds these on its own. Nothing to paste.")
+            Text("Pulse finds most of these on its own.")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
-            ForEach(["claude", "codex", "cursor", "antigravity", "gemini", "copilot"], id: \.self) { toolRow($0) }
+            ForEach(["claude", "codex", "cursor", "antigravity", "neon", "gemini", "copilot"], id: \.self) { toolRow($0) }
             Divider().padding(.vertical, 2)
             DisclosureGroup(isExpanded: $showKeys) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Only for companies billed through the API: an admin key shows this month's spend. Most people can skip this. Keys stay in your Keychain.")
+                    Text("OpenAI and Anthropic admin keys show a company's API spend; most people skip them. Keys stay in your Keychain.")
                         .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     keyField("openai", "OpenAI admin key (sk-admin-…)", $openAI)
                     keyField("anthropic", "Anthropic admin key (sk-ant-admin…)", $anthropic)
+                    if showNeon || saved.contains("neon") { keyField("neon", "Neon API key (napi_…) · console.neon.tech → Account → API keys", $neonKey) }
                     keyButtons
                 }.padding(.top, 6)
-            } label: { Text("API billing (advanced)").font(.system(size: 10)).foregroundStyle(.secondary) }
+            } label: { Text("API keys").font(.system(size: 10)).foregroundStyle(.secondary) }
         }.textFieldStyle(.roundedBorder).font(.system(size: 11)).padding(12).frame(width: 320)
          .onAppear(perform: refresh)
     }
@@ -552,10 +555,11 @@ struct AddKeysView: View {
                 Spacer()
             } else {
                 Text(id == "claude" ? "Sign in for exact limits" : id == "gemini" ? "Shows after you use Gemini CLI"
-                     : id == "copilot" ? "Shows after you use Copilot" : id == "antigravity" ? "Shows while Antigravity IDE is open": id == "cursor" && appURL != nil ? "Connect to read your limit" : appURL == nil ? "Not installed" : "Open it and sign in")
+                     : id == "copilot" ? "Shows after you use Copilot" : id == "neon" ? (saved.contains("neon") ? "Key saved · no limit to show" : "Needs a Neon API key"): id == "antigravity" ? "Shows while Antigravity IDE is open": id == "cursor" && appURL != nil ? "Connect to read your limit" : appURL == nil ? "Not installed" : "Open it and sign in")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if id == "claude" { Button("Connect") { model.connectClaude() }.controlSize(.small) }
+                else if id == "neon", !saved.contains("neon") { Button("Add key") { showKeys = true; showNeon = true }.controlSize(.small) }
                 else if id == "cursor", appURL != nil { Button("Connect") { model.connectCursor() }.controlSize(.small).help("macOS will ask to let Pulse use Cursor's Keychain entry. Choose Always Allow.") }
                 else if let appURL { Button("Open") { NSWorkspace.shared.open(appURL) }.controlSize(.small) }
             }
@@ -568,9 +572,9 @@ struct AddKeysView: View {
                 Spacer()
                 Button("Save") {
                     // Only fields with something typed are saved; an untouched field keeps its existing key.
-                    let saved = [("openai", openAI), ("anthropic", anthropic)].filter { !$0.1.isEmpty }.map { model.saveKey($0.0, key: $0.1) }
+                    let saved = [("openai", openAI), ("anthropic", anthropic), ("neon", neonKey)].filter { !$0.1.isEmpty }.map { model.saveKey($0.0, key: $0.1) }
                     status = saved.isEmpty ? "Nothing to save" : saved.allSatisfy { $0 } ? "Saved · appears within a minute" : "That doesn't look like a key"
-                    openAI = ""; anthropic = ""
+                    openAI = ""; anthropic = ""; neonKey = ""
                     refresh()
                 }.controlSize(.small).keyboardShortcut(.defaultAction)
             }
@@ -580,7 +584,7 @@ struct AddKeysView: View {
     @ViewBuilder private func keyField(_ provider: String, _ prompt: String, _ text: Binding<String>) -> some View {
         if saved.contains(provider) {
             HStack {
-                Text("\(provider == "openai" ? "OpenAI" : "Anthropic") key saved").foregroundStyle(.secondary)
+                Text("\(["openai": "OpenAI", "anthropic": "Anthropic", "neon": "Neon"][provider] ?? provider) key saved").foregroundStyle(.secondary)
                 Spacer()
                 Button("Remove") {
                     status = model.saveKey(provider, key: "") ? "Removed · tile goes within a minute" : "Couldn’t remove it"
@@ -591,5 +595,5 @@ struct AddKeysView: View {
             SecureField(prompt, text: text)
         }
     }
-    private func refresh() { saved = Set(["openai", "anthropic"].filter { model.hasKey($0) }) }
+    private func refresh() { saved = Set(["openai", "anthropic", "neon"].filter { model.hasKey($0) }) }
 }

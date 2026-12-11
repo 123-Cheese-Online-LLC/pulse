@@ -367,6 +367,35 @@ def antigravity():
     data['updatedAt']=db.stat().st_mtime  # as fresh as the IDE's last save, never "now"
     save('antigravity',data)
 
+NEON_FREE_ACTIVE_SECONDS=100*3600  # Free plan: 100 compute hours a month per project (neon.com docs, Dec 2026)
+
+def neon_window(projects, free_plan):
+    """The project closest to its compute limit: its own quota if one is set, else the Free plan's 100 hours.
+    Paid plans without a quota have no limit, so no window (never a made-up %)."""
+    best=None
+    for pr in projects:
+        quota=((pr.get('settings') or {}).get('quota') or {})
+        used,limit=pr.get('active_time_seconds'),quota.get('active_time_seconds')
+        if not limit and quota.get('compute_time_seconds'): used,limit=pr.get('compute_time_seconds'),quota['compute_time_seconds']
+        if not limit and free_plan: limit=NEON_FREE_ACTIVE_SECONDS
+        reset=parse_time(pr.get('consumption_period_end'))
+        if not isinstance(used,(int,float)) or not limit or reset is None: continue
+        pct=min(used/limit*100,100)
+        if best is None or pct>best[1]['usedPercent']: best=('Compute',{'usedPercent':round(pct,1),'resetsAt':reset})
+    return [best] if best else []
+
+def neon():
+    """Neon compute hours vs your limit, with a Neon API key saved in Pulse → + Add."""
+    key=keychain('Pulse: neon-admin-key')
+    if not key: return clear('neon')
+    h={'Authorization':'Bearer '+key,'Accept':'application/json'}
+    me=get_json('https://console.neon.tech/api/v2/users/me',h)
+    ids=[pr['id'] for pr in get_json('https://console.neon.tech/api/v2/projects?limit=100',h).get('projects',[]) if pr.get('id')]
+    projects=[get_json(f'https://console.neon.tech/api/v2/projects/{i}',h).get('project',{}) for i in ids[:20]]
+    windows=neon_window(projects,str(me.get('plan','')).startswith('free'))
+    if not windows: clear('neon'); return 'no compute limit on this plan'
+    save('neon',normalize(windows))
+
 def gemini(now=None, root=None):
     """Gemini CLI tokens in the last 5 hours / 7 days from its local session files (no login)."""
     now,real=(time.time() if now is None else now),root is None
@@ -543,7 +572,7 @@ def print_spend(title,s):
         print(f"  {model:<28}{fmt(b['tokens']):>8}   ${b['usd']:>9,.2f}"+(f"   ({b['unpriced']} unpriced)" if b['unpriced'] else ''))
     print()
 
-PROVIDERS={'codex':codex,'claude':claude_refresh,'gemini':gemini,'copilot':copilot,'cursor':cursor,'antigravity':antigravity,'openai-api':openai_api,'anthropic-api':anthropic_api}
+PROVIDERS={'codex':codex,'claude':claude_refresh,'gemini':gemini,'copilot':copilot,'cursor':cursor,'antigravity':antigravity,'neon':neon,'openai-api':openai_api,'anthropic-api':anthropic_api}
 
 def status(show_all=False):
     """Self-test: run every provider and say what each one found. Prints no secrets.

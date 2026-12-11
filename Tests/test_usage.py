@@ -111,6 +111,13 @@ class UsageTests(unittest.TestCase):
         status=ld(33,ld(1,cfg_b)+ld(1,cfg_a))
         self.assertEqual(b.antigravity_windows(status),[('Gemini Pro',{'usedPercent':75.0,'resetsAt':1879048192})])
         self.assertEqual(b.antigravity_windows(b''),[])
+    def test_neon_window(self):
+        end='2026-12-31T00:00:00Z'
+        free=[{'active_time_seconds':90000,'consumption_period_end':end},{'active_time_seconds':180000,'consumption_period_end':end}]
+        self.assertEqual(b.neon_window(free,True),[('Compute',{'usedPercent':50.0,'resetsAt':b.parse_time(end)})])
+        self.assertEqual(b.neon_window(free,False),[])  # paid, no quota: no made-up %
+        quota=[{'active_time_seconds':10,'compute_time_seconds':30,'settings':{'quota':{'compute_time_seconds':60}},'consumption_period_end':end}]
+        self.assertEqual(b.neon_window(quota,False)[0][1]['usedPercent'],50.0)
     def test_month_start(self):
         self.assertEqual(time.strftime('%Y-%m-%d %H:%M',time.gmtime(b.month_start(1790800000))),'2026-09-01 00:00')
 import time

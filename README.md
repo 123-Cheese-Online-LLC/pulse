@@ -54,6 +54,7 @@ Tools appear on their own once they're set up on the Mac. Nothing extra is downl
 | Gemini CLI | Tokens, last 5 hours and 7 days | Local session files in `~/.gemini/tmp` |
 | Cursor (and Grok Bot, same account) | Included usage % for the current period (weekly or monthly) | The Cursor app's own sign-in, read-only (unofficial endpoint). Cursor encrypts it, so click Connect in + Add once and choose Always Allow when macOS asks; the key is passed to the reader in memory and never saved |
 | Antigravity | The most-used model's limit % | What Antigravity IDE saves while it's open (the main Antigravity app keeps limits private) |
+| Neon | Compute hours vs your limit (Free plan's 100 h, or a project quota) | Neon API key in + Add → Neon → Add key |
 | OpenAI API | $ this month | Costs API, admin key in + Add → API billing (advanced) |
 | Anthropic API | $ this month | Cost API, admin key in + Add → API billing (advanced) |
 
