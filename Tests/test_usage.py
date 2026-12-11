@@ -98,6 +98,19 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(b.cursor_decrypt(value,'pw'),'a.b.c')
         self.assertIsNone(b.cursor_decrypt(value,None))
         self.assertIsNone(b.cursor_decrypt(value,'wrong'))
+    def test_antigravity_windows(self):
+        import struct
+        def key(f,w):
+            n,out=(f<<3)|w,b''
+            while n>0x7f: out+=bytes([n&0x7f|0x80]); n>>=7
+            return out+bytes([n])
+        def ld(f,b): return key(f,2)+bytes([len(b)])+b
+        quota=key(1,5)+struct.pack('<f',0.25)+ld(2,key(1,0)+bytes([0x80,0x80,0x80,0x80,0x07]))  # resets at 1879048192
+        cfg_a=ld(1,b'Gemini Pro')+ld(15,quota)
+        cfg_b=ld(1,b'Flash')+ld(15,key(1,5)+struct.pack('<f',1.0)+ld(2,key(1,0)+bytes([0x80,0x80,0x80,0x80,0x07])))
+        status=ld(33,ld(1,cfg_b)+ld(1,cfg_a))
+        self.assertEqual(b.antigravity_windows(status),[('Gemini Pro',{'usedPercent':75.0,'resetsAt':1879048192})])
+        self.assertEqual(b.antigravity_windows(b''),[])
     def test_month_start(self):
         self.assertEqual(time.strftime('%Y-%m-%d %H:%M',time.gmtime(b.month_start(1790800000))),'2026-09-01 00:00')
 import time

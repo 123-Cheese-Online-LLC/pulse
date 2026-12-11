@@ -11,6 +11,7 @@ struct PopoverView: View {
     @State private var showTip = false
     @State private var showAddKeys = false
     @AppStorage("claudeOnboardingDone") private var claudeOnboardingDone = false
+    @AppStorage("autoUpdate") private var autoUpdate = true
     private var claudeNeedsConnect: Bool { model.accountUsage.first { $0.id == "claude" }?.limiting == nil }
     @AppStorage("panelPinned") private var panelPinned = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -124,6 +125,7 @@ struct PopoverView: View {
                 Divider()
                 Button(model.loginEnabled ? "✓ Launch at login" : model.loginNeedsApproval ? "Launch at login · approval required" : "Launch at login") { model.toggleLogin() }
                 Button(model.showUnits ? "✓ Show cores and GB" : "Show cores and GB") { model.showUnits.toggle() }
+                Button(autoUpdate ? "✓ Update automatically" : "Update automatically") { autoUpdate.toggle() }
                 Button(showInfo ? "Hide how readings work" : "How readings work") { showInfo.toggle() }
                 Button("Token usage at API prices…") { model.showTokenCost() }
                 Button("Check for updates") { updater.check(manual: true) }
@@ -523,7 +525,7 @@ struct AddKeysView: View {
             Text("AI tools").font(.system(size: 12, weight: .semibold))
             Text("Pulse finds these on its own. Nothing to paste.")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
-            ForEach(["claude", "codex", "cursor", "gemini", "copilot"], id: \.self) { toolRow($0) }
+            ForEach(["claude", "codex", "cursor", "antigravity", "gemini", "copilot"], id: \.self) { toolRow($0) }
             Divider().padding(.vertical, 2)
             DisclosureGroup(isExpanded: $showKeys) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -534,7 +536,7 @@ struct AddKeysView: View {
                     keyButtons
                 }.padding(.top, 6)
             } label: { Text("API billing (advanced)").font(.system(size: 10)).foregroundStyle(.secondary) }
-        }.textFieldStyle(.roundedBorder).font(.system(size: 11)).padding(12).frame(width: 270)
+        }.textFieldStyle(.roundedBorder).font(.system(size: 11)).padding(12).frame(width: 320)
          .onAppear(perform: refresh)
     }
 
@@ -544,13 +546,13 @@ struct AddKeysView: View {
         let appURL = ["cursor": "com.todesktop.230313mzl4w4u92", "codex": "com.openai.codex"][id]
             .flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         HStack(spacing: 6) {
-            Text(providerNames[id] ?? id).frame(width: 52, alignment: .leading)
+            Text(providerNames[id] ?? id).lineLimit(1).frame(width: 74, alignment: .leading)
             if reading {
                 Label("Showing", systemImage: "checkmark").font(.system(size: 10)).foregroundStyle(.secondary)
                 Spacer()
             } else {
                 Text(id == "claude" ? "Sign in for exact limits" : id == "gemini" ? "Shows after you use Gemini CLI"
-                     : id == "copilot" ? "Shows after you use Copilot" : id == "cursor" && appURL != nil ? "Connect to read your limit" : appURL == nil ? "Not installed" : "Open it and sign in")
+                     : id == "copilot" ? "Shows after you use Copilot" : id == "antigravity" ? "Shows while Antigravity IDE is open": id == "cursor" && appURL != nil ? "Connect to read your limit" : appURL == nil ? "Not installed" : "Open it and sign in")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if id == "claude" { Button("Connect") { model.connectClaude() }.controlSize(.small) }

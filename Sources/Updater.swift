@@ -1,5 +1,4 @@
 import AppKit
-import UserNotifications
 
 /// Checks GitHub about once a day for a newer Pulse and, when asked, rebuilds it on this Mac the same
 /// way the installer does (a locally built app isn't blocked by Gatekeeper), then restarts it.
@@ -14,7 +13,7 @@ final class Updater: ObservableObject {
     private var process: Process?
 
     func checkIfDue() {
-        guard Date().timeIntervalSince(lastCheck) > 86_400, state != .updating else { return }
+        guard Date().timeIntervalSince(lastCheck) > 6 * 3600, state != .updating else { return }
         check()
     }
 
@@ -39,7 +38,9 @@ final class Updater: ObservableObject {
                     if manual { self.state = .failed("Couldn't reach GitHub. Try again later.") }
                 } else if json?["status"] as? String == "ahead", matters, let latest, latest.count == 40 {
                     self.state = .available(latest)
-                    self.notifyOnce(latest)
+                    // Auto-update (on by default): rebuild now; Pulse restarts on its own about a minute later.
+                    if UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true { self.install() }
+                    else { self.notifyOnce(latest) }
                 } else if manual {
                     self.state = .upToDate
                 }
@@ -59,6 +60,9 @@ final class Updater: ObservableObject {
         task.terminationHandler = { task in
             // On success the script quits Pulse before it exits, so this only runs on failure.
             DispatchQueue.main.async {
+                Notifier.post(id: "update-failed", title: "Pulse couldn't update",
+                              body: task.terminationStatus == 3 ? "It needs Apple's Command Line Tools. Install them from the window that opened."
+                                                                : "Pulse is unchanged and still works. Open it to try again.")
                 self.state = .failed(task.terminationStatus == 3
                     ? "Updating needs Apple's Command Line Tools. Install them from the window that opened, then try again."
                     : "The update didn't finish. Pulse is unchanged. Details are in update.log.")
@@ -76,13 +80,6 @@ final class Updater: ObservableObject {
     private func notifyOnce(_ sha: String) {
         guard UserDefaults.standard.string(forKey: "notifiedUpdate") != sha else { return }
         UserDefaults.standard.set(sha, forKey: "notifiedUpdate")
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert]) { granted, _ in
-            guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Pulse update available"
-            content.body = "Click Pulse in the menu bar, then Update."
-            center.add(UNNotificationRequest(identifier: "pulse-update", content: content, trigger: nil))
-        }
+        Notifier.post(id: "update-\(sha)", title: "Pulse update available", body: "Click Pulse in the menu bar, then Update.")
     }
 }

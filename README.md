@@ -29,7 +29,7 @@ The installer:
 3. Asks whether to connect Claude for exact limits. This runs Claude Code's own sign-in; skip it and Pulse shows tokens used instead.
 4. Asks whether to add Pulse to Claude Code's status line. Default no; it edits your Claude settings, with a backup.
 
-Updates: Pulse checks GitHub about once a day. When there's a new version it sends one notification and shows **Update** in the panel; clicking it rebuilds Pulse on your Mac (about a minute) and restarts it. You can also use **•••** → Check for updates. Copies installed before version 1.8 can't update themselves, so reinstall them once with `git pull && ./scripts/install.sh`.
+Updates: Pulse checks GitHub every few hours and updates itself: it rebuilds on your Mac (about a minute) and restarts. Turn off **•••** → Update automatically to get a notification and an **Update** button instead. Pulse also sends a notification if an update fails, if a tool it was reading stops working, or if macOS hides it from the menu bar. You can also use **•••** → Check for updates. Copies installed before version 1.8 can't update themselves, so reinstall them once with `git pull && ./scripts/install.sh`.
 
 ## Use
 
@@ -53,6 +53,7 @@ Tools appear on their own once they're set up on the Mac. Nothing extra is downl
 | GitHub Copilot | Chat, completions, premium % (once you've used it) | `gh api /copilot_internal/user` with your GitHub CLI login (unofficial endpoint) |
 | Gemini CLI | Tokens, last 5 hours and 7 days | Local session files in `~/.gemini/tmp` |
 | Cursor (and Grok Bot, same account) | Included usage % for the current period (weekly or monthly) | The Cursor app's own sign-in, read-only (unofficial endpoint). Cursor encrypts it, so click Connect in + Add once and choose Always Allow when macOS asks; the key is passed to the reader in memory and never saved |
+| Antigravity | The most-used model's limit % | What Antigravity IDE saves while it's open (the main Antigravity app keeps limits private) |
 | OpenAI API | $ this month | Costs API, admin key in + Add → API billing (advanced) |
 | Anthropic API | $ this month | Cost API, admin key in + Add → API billing (advanced) |
 

@@ -192,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// macOS hides menu bar items that don't fit beside the notch (busy app menus, a screen-share
     /// indicator…). If that happens, go compact; when the menu bar changes, try full size again.
     private func fitMenuBar() {
+        warnIfHidden()
         guard let window = statusItem.button?.window else { return }
         let hidden = !window.occlusionState.contains(.visible)
             || (window.screen?.auxiliaryTopRightArea).map { window.frame.minX < $0.minX - 1 } == true
@@ -207,6 +208,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             compactLevel = 0
             // Check the full size actually fits; if not, back to compact without waiting for the next sample.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.updateStatus() }
+        }
+    }
+
+    /// macOS can hide Pulse entirely (System Settings → Menu Bar → Allow in the Menu Bar, or no room even when compact).
+    /// If it stays hidden for 3 minutes, say where to turn it back on.
+    private var hiddenSince: Date?
+    private func warnIfHidden() {
+        let window = statusItem.button?.window
+        // Only the hard signal: no on-screen place at all. Occlusion alone also happens with a full-screen app,
+        // a sleeping display or a locked screen, which aren't problems.
+        let placed = window.map { w in NSScreen.screens.contains { $0.frame.intersects(w.frame) } && w.frame.width > 1 } ?? false
+        let hidden = !statusItem.isVisible || !placed
+        guard hidden else { hiddenSince = nil; return }
+        if hiddenSince == nil { hiddenSince = Date() }
+        if let since = hiddenSince, Date().timeIntervalSince(since) > 180 {
+            Notifier.post(id: "hidden", title: "Pulse is hidden from your menu bar",
+                          body: "Turn it on in System Settings → Menu Bar → Allow in the Menu Bar.")
         }
     }
 

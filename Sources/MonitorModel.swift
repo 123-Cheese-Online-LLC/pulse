@@ -81,6 +81,7 @@ final class MonitorModel: ObservableObject {
         accounts.refreshIfNeeded()
         Updater.shared.checkIfDue()
         accountUsage = accounts.read()
+        watchForBrokenReaders()
         accounts.publish(snapshot, providers: accountUsage, pressure: pressure, cpuHistory: cpuHistory.values)
         if let error = accounts.writeError { message = error }
         onUpdate?()
@@ -149,6 +150,18 @@ final class MonitorModel: ObservableObject {
     }
     func connectClaude() { accounts.connectClaude() }
     func showTokenCost() { accounts.showTokenCost() }
+    /// When a tool that was reading fine goes 30 minutes without a reading (a sign-in changed, an app updated),
+    /// say so once instead of leaving a quiet empty dial.
+    private var lastGoodReading: [String: Date] = [:]
+    func watchForBrokenReaders() {
+        // A tool whose reader gives up disappears from accountUsage entirely, so check by id, not by tile.
+        let good = Set(accountUsage.filter { !$0.activeWindows.isEmpty || $0.localTokens != nil }.map(\.id))
+        for id in good { lastGoodReading[id] = Date() }
+        for (id, last) in lastGoodReading where !good.contains(id) && Date().timeIntervalSince(last) > 1800 {
+            Notifier.post(id: "broken-\(id)", title: "Pulse can't read \(providerNames[id] ?? id) right now",
+                          body: "Open Pulse → + Add to see what it needs.")
+        }
+    }
     func connectCursor() { accounts.connectCursor() }
     func openApp(_ usage: AppUsage) { runningApp(for: usage)?.activate() }
     /// What stopping this row would do. Apps quit normally, Finder relaunches, and background

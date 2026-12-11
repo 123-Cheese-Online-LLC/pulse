@@ -6,7 +6,7 @@ xcrun clang -O2 -mmacosx-version-min=14.0 -c Sources/MonitorBridge.c -o build.no
 xcrun swiftc -O -whole-module-optimization -swift-version 5 -target arm64-apple-macosx14.0 \
   -module-cache-path build.noindex/module-cache \
   -import-objc-header Sources/MonitorBridge.h \
-  Sources/Metrics.swift Sources/PanelLayout.swift Sources/AccountUsage.swift Sources/Sampler.swift Sources/MonitorModel.swift Sources/PopoverView.swift Sources/HoverCard.swift Sources/Updater.swift Sources/PulseApp.swift \
+  Sources/Metrics.swift Sources/PanelLayout.swift Sources/AccountUsage.swift Sources/Sampler.swift Sources/MonitorModel.swift Sources/PopoverView.swift Sources/HoverCard.swift Sources/Updater.swift Sources/Notifier.swift Sources/PulseApp.swift \
   build.noindex/MonitorBridge.o -o build.noindex/Pulse.app/Contents/MacOS/Pulse \
   -framework AppKit -framework SwiftUI -framework ServiceManagement -framework UserNotifications -framework Security
 # The commit this build comes from, so the app can tell when GitHub has a newer one.

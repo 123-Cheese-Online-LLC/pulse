@@ -20,8 +20,8 @@ struct Spend: Codable {
     let label: String
 }
 /// Every provider the bridge can read, in display order. Claude and Codex always show.
-let providerOrder = ["claude", "codex", "gemini", "copilot", "cursor", "openai-api", "anthropic-api"]
-let providerNames = ["claude": "Claude", "codex": "Codex", "gemini": "Gemini", "copilot": "Copilot", "cursor": "Cursor",
+let providerOrder = ["claude", "codex", "gemini", "copilot", "cursor", "antigravity", "openai-api", "anthropic-api"]
+let providerNames = ["claude": "Claude", "codex": "Codex", "gemini": "Gemini", "copilot": "Copilot", "cursor": "Cursor", "antigravity": "Antigravity",
                      "openai-api": "OpenAI API", "anthropic-api": "Anthropic API"]
 struct LocalTokens: Codable {
     let fiveHourTokens: Int
@@ -270,7 +270,7 @@ private let providerLogos: [String: NSImage] = Dictionary(uniqueKeysWithValues: 
     Bundle.main.url(forResource: id, withExtension: "png").flatMap { NSImage(contentsOf: $0) }.map { (id, $0) }
 })
 /// Tools with their own Mac app borrow its icon from the installed copy, so no logo has to be bundled.
-private let providerAppIDs = ["cursor": "com.todesktop.230313mzl4w4u92"]
+private let providerAppIDs = ["cursor": "com.todesktop.230313mzl4w4u92", "antigravity": "com.google.antigravity"]
 private let appLogos: [String: NSImage] = providerAppIDs.compactMapValues { bundleID in
     NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) }
 }

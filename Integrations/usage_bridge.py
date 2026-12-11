@@ -307,6 +307,66 @@ def cursor_window(d):
     if not isinstance(pct,(int,float)) or d.get('enabled') is False: return None
     return ('Weekly' if end-start<10*86400 else 'Monthly',{'usedPercent':pct,'resetsAt':end})
 
+def pb_fields(b):
+    """Minimal protobuf reader: [(field, wiretype, value)]; raises ValueError on bad data."""
+    out,i=[],0
+    def varint():
+        nonlocal i
+        v=s=0
+        while True:
+            if i>=len(b): raise ValueError('truncated')
+            c=b[i]; i+=1; v|=(c&0x7f)<<s; s+=7
+            if c<0x80: return v
+    while i<len(b):
+        key=varint(); f,w=key>>3,key&7
+        if w==0: v=varint()
+        elif w==2: n=varint(); v=b[i:i+n]; i+=n
+        elif w==5: v=b[i:i+4]; i+=4
+        elif w==1: v=b[i:i+8]; i+=8
+        else: raise ValueError('wire type')
+        out.append((f,w,v))
+    return out
+
+def antigravity_windows(status):
+    """Per-model limits from Antigravity's UserStatus: cascadeModelConfigData(33).clientModelConfigs(1)
+    {label(1), quotaInfo(15){remainingFraction(1) float, resetTime(2){seconds(1)}}}. Returns the most-used model."""
+    import struct
+    best=None
+    for f,w,v in pb_fields(status):
+        if f!=33 or w!=2: continue
+        for f2,w2,cfg in pb_fields(v):
+            if f2!=1 or w2!=2: continue
+            label=remaining=reset=None
+            for f3,w3,x in pb_fields(cfg):
+                if f3==1 and w3==2: label=x.decode(errors='ignore')
+                if f3==15 and w3==2:
+                    for f4,w4,y in pb_fields(x):
+                        if f4==1 and w4==5: remaining=struct.unpack('<f',y)[0]
+                        if f4==2 and w4==2: reset=next((z for f5,w5,z in pb_fields(y) if f5==1 and w5==0),None)
+            if label and remaining is not None:
+                used=round((1-remaining)*100,1)
+                if best is None or used>best[1]['usedPercent']: best=(label,{'usedPercent':used,'resetsAt':reset})
+    return [best] if best else []
+
+def antigravity():
+    """Antigravity model limits. Only Antigravity IDE saves them (to its settings database, while it runs);
+    the main Antigravity app keeps them in memory, so this reading is as fresh as the IDE's last save."""
+    import sqlite3, base64
+    db=pathlib.Path.home()/'Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb'
+    if not db.exists(): return clear('antigravity')
+    try:
+        con=sqlite3.connect(f'file:{db}?mode=ro',uri=True)
+        row=con.execute("select value from ItemTable where key='antigravityUnifiedStateSync.userStatus'").fetchone(); con.close()
+        outer=pb_fields(base64.b64decode(row[0]))
+        inner=next(v for f,w,v in pb_fields(next(v for f,w,v in outer if f==1 and w==2)) if f==2 and w==2)
+        status=base64.b64decode(next(v for f,w,v in pb_fields(inner) if f==1 and w==2))
+        windows=antigravity_windows(status)
+    except (sqlite3.Error,TypeError,ValueError,StopIteration): return 'no saved limits (open Antigravity IDE once)'
+    if not windows: return 'no saved limits (open Antigravity IDE once)'
+    data=normalize(windows)
+    data['updatedAt']=db.stat().st_mtime  # as fresh as the IDE's last save, never "now"
+    save('antigravity',data)
+
 def gemini(now=None, root=None):
     """Gemini CLI tokens in the last 5 hours / 7 days from its local session files (no login)."""
     now,real=(time.time() if now is None else now),root is None
@@ -483,7 +543,7 @@ def print_spend(title,s):
         print(f"  {model:<28}{fmt(b['tokens']):>8}   ${b['usd']:>9,.2f}"+(f"   ({b['unpriced']} unpriced)" if b['unpriced'] else ''))
     print()
 
-PROVIDERS={'codex':codex,'claude':claude_refresh,'gemini':gemini,'copilot':copilot,'cursor':cursor,'openai-api':openai_api,'anthropic-api':anthropic_api}
+PROVIDERS={'codex':codex,'claude':claude_refresh,'gemini':gemini,'copilot':copilot,'cursor':cursor,'antigravity':antigravity,'openai-api':openai_api,'anthropic-api':anthropic_api}
 
 def status(show_all=False):
     """Self-test: run every provider and say what each one found. Prints no secrets.
