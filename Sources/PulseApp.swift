@@ -329,9 +329,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
-        guard let button = statusItem.button, let window = button.window,
-              let screen = window.screen ?? NSScreen.main else { return }
-        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        // If macOS is hiding the menu bar icon, open under the top-right corner instead, so opening
+        // Pulse from Spotlight or Applications always shows the panel.
+        let button = statusItem.button, window = button?.window
+        let placed = window.flatMap { w in NSScreen.screens.first { $0.frame.intersects(w.frame) && w.frame.width > 1 } }
+        guard let screen = placed ?? NSScreen.main else { return }
+        let anchor = placed != nil && button != nil && window != nil
+            ? window!.convertToScreen(button!.convert(button!.bounds, to: nil))
+            : NSRect(x: screen.visibleFrame.maxX - 60, y: screen.visibleFrame.maxY, width: 40, height: 22)
         let frame = panelFrame(anchor: anchor, visibleFrame: screen.visibleFrame)
         // Built once and reused so clicks open instantly; rebuilt only if the display size changes.
         panel.unpark()
