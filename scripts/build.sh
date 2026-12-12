@@ -34,7 +34,12 @@ cp Integrations/usage_bridge.py build.noindex/Pulse.app/Contents/Resources/usage
 xcrun swift -module-cache-path build.noindex/module-cache scripts/make-icons.swift "$PWD"
 iconutil -c icns build.noindex/Pulse.iconset -o build.noindex/Pulse.app/Contents/Resources/Pulse.icns
 cp Resources/*.png Resources/update.sh build.noindex/Pulse.app/Contents/Resources/
-# A fixed identity, so macOS remembers "Allow in the Menu Bar" (and other permissions) across updates.
-# Plain ad-hoc signing ties those settings to this exact build, so every update silently hid Pulse again.
-codesign --force --sign - -r='designated => identifier "local.koz46.pulse"' build.noindex/Pulse.app
+# Prefer a real Apple Development cert when available (gives a stable Team ID across updates);
+# otherwise fall back to ad-hoc with a fixed designated requirement so macOS remembers menu bar settings.
+identity=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/{print $2; exit}' || true)
+if [[ -n "$identity" ]]; then
+  codesign --force --sign "$identity" build.noindex/Pulse.app
+else
+  codesign --force --sign - -r='designated => identifier "local.koz46.pulse"' build.noindex/Pulse.app
+fi
 printf 'Built %s/build.noindex/Pulse.app\n' "$PWD"
