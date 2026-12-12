@@ -111,6 +111,21 @@ class UsageTests(unittest.TestCase):
         status=ld(33,ld(1,cfg_b)+ld(1,cfg_a))
         self.assertEqual(b.antigravity_windows(status),[('Gemini Pro',{'usedPercent':75.0,'resetsAt':1879048192})])
         self.assertEqual(b.antigravity_windows(b''),[])
+    def test_antigravity_cli_windows(self):
+        payload={'status':'SUCCESS','command':{'name':'usage','data':{'groups':[
+            {'name':'Gemini Models','buckets':[
+                {'id':'gemini-weekly','window':'weekly','remaining_fraction':0.05,'reset_time':'2026-12-15T09:27:32Z'},
+                {'id':'gemini-5h','window':'5h','remaining_fraction':0.83,'reset_time':'2026-12-12T08:05:09Z'}]},
+            {'name':'Claude and GPT models','buckets':[
+                {'id':'3p-weekly','window':'weekly','remaining_fraction':1}]}]}}}
+        wins=b.antigravity_cli_windows(payload)
+        self.assertEqual([(l,w['usedPercent']) for l,w in wins],[('Weekly',95.0),('5 hour',17.0)])
+        # When multiple groups have active reset times, labels stay unique per group.
+        payload['command']['data']['groups'][1]['buckets'][0]['reset_time']='2026-12-16T00:00:00Z'
+        payload['command']['data']['groups'][1]['buckets'][0]['remaining_fraction']=0.4
+        wins2=b.antigravity_cli_windows(payload)
+        self.assertEqual([(l,w['usedPercent']) for l,w in wins2],[('Gemini wk',95.0),('Gemini 5h',17.0),('Claude wk',60.0)])
+        self.assertEqual(b.antigravity_cli_windows({}),[])
     def test_neon_window(self):
         end='2026-12-31T00:00:00Z'
         free=[{'active_time_seconds':90000,'consumption_period_end':end},{'active_time_seconds':180000,'consumption_period_end':end}]

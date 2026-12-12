@@ -556,7 +556,7 @@ struct AddKeysView: View {
                 Spacer()
             } else {
                 Text(id == "claude" ? "Sign in for exact limits" : id == "gemini" ? "Shows after you use Gemini CLI"
-                     : id == "copilot" ? "Shows after you use Copilot" : id == "neon" ? (saved.contains("neon") ? "Key saved · no limit to show" : "Needs a Neon API key"): id == "antigravity" ? "Shows while Antigravity IDE is open": id == "cursor" && appURL != nil ? "Connect to read your limit" : appURL == nil ? "Not installed" : "Open it and sign in")
+                     : id == "copilot" ? "Shows after you use Copilot" : id == "neon" ? (saved.contains("neon") ? "Key saved · no limit to show" : "Needs a Neon API key"): id == "antigravity" ? "Uses Antigravity CLI (agy) or IDE": id == "cursor" && appURL != nil ? "Connect to read your limit" : appURL == nil ? "Not installed" : "Open it and sign in")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if id == "claude" { Button("Connect") { model.connectClaude() }.controlSize(.small) }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read account limits only. Never starts a model turn or reads conversation content."""
-import contextlib, io, json, math, os, pathlib, selectors, subprocess, sys, time, tempfile, urllib.request, urllib.error
+import contextlib, io, json, math, os, pathlib, selectors, shutil, subprocess, sys, time, tempfile, urllib.request, urllib.error
 from datetime import datetime
 ROOT = pathlib.Path.home() / 'Library/Application Support/Pulse'
 
@@ -348,12 +348,63 @@ def antigravity_windows(status):
                 if best is None or used>best[1]['usedPercent']: best=(label,{'usedPercent':used,'resetsAt':reset})
     return [best] if best else []
 
+def antigravity_cli_windows(payload):
+    """Parse `agy usage --json` output into Pulse (label, {usedPercent, resetsAt}) windows."""
+    if not isinstance(payload,dict): return []
+    groups=((payload.get('command') or {}).get('data') or {}).get('groups')
+    if not isinstance(groups,list): return []
+    win_names={'5h':'5 hour','weekly':'Weekly'}
+    short_names={'5h':'5h','weekly':'wk'}
+    active_groups=[]
+    for g in groups:
+        if not isinstance(g,dict): continue
+        gname=str(g.get('name') or '').strip()
+        items=[]
+        for b in g.get('buckets') or []:
+            if not isinstance(b,dict): continue
+            rem=b.get('remaining_fraction')
+            reset=parse_time(b.get('reset_time'))
+            if isinstance(rem,bool) or not isinstance(rem,(int,float)) or reset is None: continue
+            used=round(min(100,max(0,(1-rem)*100)),1)
+            wkey=str(b.get('window') or '').lower()
+            items.append((wkey,str(b.get('name') or wkey or 'Limit'),used,reset))
+        if items: active_groups.append((gname,items))
+    multi=len(active_groups)>1
+    out,seen=[],set()
+    for gname,items in active_groups:
+        prefix=(gname.split()[0] if gname else 'Model')
+        for wkey,bname,used,reset in items:
+            if multi:
+                label=f"{prefix} {short_names.get(wkey,bname)}"
+            else:
+                label=win_names.get(wkey,bname)
+            if label in seen: continue
+            seen.add(label)
+            out.append((label,{'usedPercent':used,'resetsAt':reset}))
+    return out
+
 def antigravity():
-    """Antigravity model limits. Only Antigravity IDE saves them (to its settings database, while it runs);
-    the main Antigravity app keeps them in memory, so this reading is as fresh as the IDE's last save."""
+    """Antigravity model limits: prefers the official Antigravity CLI (`agy usage --json`, which shares
+    the desktop app's login silently), falling back to Antigravity IDE's local settings database."""
+    candidates=[
+        str(pathlib.Path.home()/'.local/bin/agy'),
+        '/opt/homebrew/bin/agy','/usr/local/bin/agy',
+        shutil.which('agy') or '']
+    executable=next((p for p in candidates if p and os.access(p,os.X_OK)),None)
+    if executable:
+        try:
+            res=subprocess.run([executable,'usage','--json'],stdin=subprocess.DEVNULL,
+                               capture_output=True,text=True,timeout=15)
+            if res.returncode==0 and res.stdout.strip():
+                windows=antigravity_cli_windows(json.loads(res.stdout))
+                if windows:
+                    save('antigravity',normalize(windows))
+                    return
+        except (OSError,subprocess.SubprocessError,ValueError):
+            pass
     import sqlite3, base64
     db=pathlib.Path.home()/'Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb'
-    if not db.exists(): return clear('antigravity')
+    if not db.exists(): return clear('antigravity') if not executable else 'no active limits'
     try:
         con=sqlite3.connect(f'file:{db}?mode=ro',uri=True)
         row=con.execute("select value from ItemTable where key='antigravityUnifiedStateSync.userStatus'").fetchone(); con.close()
@@ -361,8 +412,8 @@ def antigravity():
         inner=next(v for f,w,v in pb_fields(next(v for f,w,v in outer if f==1 and w==2)) if f==2 and w==2)
         status=base64.b64decode(next(v for f,w,v in pb_fields(inner) if f==1 and w==2))
         windows=antigravity_windows(status)
-    except (sqlite3.Error,TypeError,ValueError,StopIteration): return 'no saved limits (open Antigravity IDE once)'
-    if not windows: return 'no saved limits (open Antigravity IDE once)'
+    except (sqlite3.Error,TypeError,ValueError,StopIteration): return 'no saved limits (install agy CLI or open Antigravity IDE)'
+    if not windows: return 'no saved limits (install agy CLI or open Antigravity IDE)'
     data=normalize(windows)
     data['updatedAt']=db.stat().st_mtime  # as fresh as the IDE's last save, never "now"
     save('antigravity',data)

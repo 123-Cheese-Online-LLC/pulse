@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var captureStarted = false
     private let isCapturing = CommandLine.arguments.contains("--capture")
     private var outsideClick: Any?
+    private var localClick: Any?
     private let hoverTracker = HoverTracker()
     // Pin/unpin bounce for menu bar dials: ids animating in or out, with their start time.
     private var shownDials: [String] = []
@@ -81,7 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.onHide = { [weak self] in self?.model.setPanelVisible(false) }
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.cancelHover()
             if !UserDefaults.standard.bool(forKey: "panelPinned") { self?.panel.orderOut(nil) }
+        }
+        // Cancel any pending hover card the moment a click starts (before mouseUp opens the main panel).
+        localClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.cancelHover()
+            return event
         }
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -324,17 +331,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return max(0, CGFloat(scale))
     }
 
+    private func cancelHover() {
+        hoverWork?.cancel()
+        hoverWork = nil
+        hoverPanel?.orderOut(nil)
+    }
+
     private func hover(_ inside: Bool) {
         hoverWork?.cancel()
-        guard inside else { hoverPanel.orderOut(nil); return }
-        // A short delay keeps the card from flashing when the pointer just passes over.
+        guard inside, !panel.isVisible else { hoverPanel.orderOut(nil); return }
+        // Wait long enough that moving to click Pulse never flashes the hover card alongside the panel.
         let work = DispatchWorkItem { [weak self] in self?.showHoverCard() }
         hoverWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
     }
 
     private func showHoverCard() {
-        guard !panel.isVisible, let button = statusItem.button, let window = button.window,
+        guard !panel.isVisible, NSEvent.pressedMouseButtons == 0,
+              let button = statusItem.button, let window = button.window,
               let screen = window.screen ?? NSScreen.main else { hoverPanel.orderOut(nil); return }
         let providers = model.accountUsage
         let hosting = NSHostingView(rootView: UsageHoverCard(providers: providers, machine: model.menuTitle))
