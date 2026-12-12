@@ -60,6 +60,17 @@ int main(void) {
     PulseHost host;
     pulse_host(&host);
     if (!host.cpu_valid || !host.memory_valid || host.memory_used > host.memory_total) return 1;
+    PulseProcessStat *stats = calloc(8192, sizeof(PulseProcessStat));
+    int stat_skipped = 0;
+    int stat_count = pulse_process_stats(stats, 8192, &stat_skipped);
+    int found_self = 0;
+    for (int i = 0; i < stat_count; i++) {
+        if (stats[i].pid == getpid() && stats[i].start > 0 && stats[i].memory > 0) found_self = 1;
+    }
+    char self_path[4096] = {0};
+    int path_len = pulse_process_path(getpid(), self_path, sizeof(self_path));
+    free(stats);
+    if (!found_self || path_len <= 0) { puts("FAIL: compact process stats/path"); return 1; }
     puts("Native CPU conversion and host metrics checks passed");
 
     // Ownership gates what Pulse may stop: self is ours, launchd is root's, a dead pid is gone,

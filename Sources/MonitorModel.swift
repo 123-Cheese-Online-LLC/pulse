@@ -2,6 +2,15 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = false
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return storage }
+        set { lock.lock(); storage = newValue; lock.unlock() }
+    }
+}
+
 @MainActor
 final class MonitorModel: ObservableObject {
     @Published var snapshot: Snapshot?
@@ -9,7 +18,7 @@ final class MonitorModel: ObservableObject {
     private let accounts = AccountUsage()
     @Published var cpuHistory = History()
     @Published var memoryHistory = History()
-    @Published var selectedMetric: Metric = .cpu
+    @Published var selectedMetric: Metric = .cpu { didSet { rebuildSortedApps() } }
     @Published var selectedAppID: String?
     @Published var panelOpens = 0 // Bumped on each open so charts replay their draw-in.
     @Published var message: String? { didSet { if message == nil { stuckApp = nil } } }
@@ -37,19 +46,51 @@ final class MonitorModel: ObservableObject {
     func hasKey(_ provider: String) -> Bool { accounts.hasKey(provider) }
     var menuMetric: Metric { menuReadout == "memory" ? .memory : .cpu }
     var onUpdate: (() -> Void)?
+    var forceProcessSampling = false { didSet { updateProcessSamplingFlag() } }
+    private var panelVisible = false
+    private let sampleProcessesFlag = LockedFlag()
     private let queue = DispatchQueue(label: "app.pulse.sampler", qos: .utility)
     private let sampler = Sampler()
     private var timer: DispatchSourceTimer?
     private var pressureSource: DispatchSourceMemoryPressure?
     private var observedPressure: Int?
     private var icons: [String: NSImage] = [:]
+    private(set) var sortedApps: [AppUsage] = []
+    private var regularAppsByPath: [String: NSRunningApplication] = [:]
 
     enum Metric: String, CaseIterable {
         case cpu, memory
         var label: String { self == .cpu ? "CPU" : "Memory" }
     }
 
+    private func updateProcessSamplingFlag() {
+        sampleProcessesFlag.value = panelVisible || forceProcessSampling
+    }
+
+    func setPanelVisible(_ visible: Bool) {
+        panelVisible = visible
+        updateProcessSamplingFlag()
+        guard visible else { return }
+        accountUsage = accounts.read(force: true)
+        let sampler = self.sampler
+        let flag = self.sampleProcessesFlag
+        queue.async { [weak self] in
+            let needsDelta = sampler.needsFreshProcessDelta
+            let result = sampler.sampleProcessesOnly()
+            DispatchQueue.main.async { self?.acceptProcesses(result) }
+            // If the panel was closed for a while, take a quick delta sample so per-app CPU appears immediately.
+            if needsDelta {
+                self?.queue.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    guard flag.value else { return }
+                    let followUp = sampler.sampleProcessesOnly()
+                    DispatchQueue.main.async { self?.acceptProcesses(followUp) }
+                }
+            }
+        }
+    }
+
     func start() {
+        updateProcessSamplingFlag()
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
             guard let self, let source else { return }
@@ -58,14 +99,25 @@ final class MonitorModel: ObservableObject {
         pressureSource = source
         source.resume()
         let sampler = self.sampler
+        let flag = self.sampleProcessesFlag
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .seconds(3), leeway: .milliseconds(250))
         timer.setEventHandler { [weak self] in
-            let snapshot = sampler.sample()
+            let snapshot = sampler.sample(includeProcesses: flag.value)
             DispatchQueue.main.async { self?.accept(snapshot) }
         }
         self.timer = timer
         timer.resume()
+    }
+
+    private func acceptProcesses(_ proc: (apps: [AppUsage], skipped: Int, error: Bool)) {
+        guard let current = snapshot else { return }
+        snapshot = Snapshot(date: current.date, cpu: current.cpu, memoryUsed: current.memoryUsed,
+                            memoryTotal: current.memoryTotal, compressed: current.compressed,
+                            swapUsed: current.swapUsed, pressure: current.pressure,
+                            apps: proc.apps, skipped: proc.skipped, processError: proc.error, hasProcessSample: true)
+        refreshRegularApps()
+        rebuildSortedApps()
     }
 
     func accept(_ snapshot: Snapshot) {
@@ -74,6 +126,13 @@ final class MonitorModel: ObservableObject {
             memoryHistory = History()
         }
         self.snapshot = snapshot
+        if snapshot.hasProcessSample {
+            refreshRegularApps()
+            rebuildSortedApps()
+        } else if !sortedApps.isEmpty {
+            sortedApps = []
+            regularAppsByPath = [:]
+        }
         if let cpu = snapshot.cpu { cpuHistory.append(cpu) }
         if let used = snapshot.memoryUsed, snapshot.memoryTotal > 0 {
             memoryHistory.append(Double(used) / Double(snapshot.memoryTotal) * 100)
@@ -87,17 +146,27 @@ final class MonitorModel: ObservableObject {
         onUpdate?()
     }
 
+    private func refreshRegularApps() {
+        var map: [String: NSRunningApplication] = [:]
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            if let path = app.bundleURL?.path { map[path] = app }
+        }
+        regularAppsByPath = map
+    }
+
+    private func rebuildSortedApps() {
+        guard let snapshot, !snapshot.apps.isEmpty else { sortedApps = []; return }
+        let byCPU = selectedMetric == .cpu
+        sortedApps = snapshot.apps.sorted {
+            let a = byCPU ? $0.cpu : Double($0.memory)
+            let b = byCPU ? $1.cpu : Double($1.memory)
+            return a == b ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : a > b
+        }
+    }
+
     var pressure: Int { observedPressure ?? snapshot?.pressure ?? -1 }
     var pressureText: String {
         switch pressure { case 1: "Normal"; case 2: "Elevated"; case 4: "High"; default: "Unavailable" }
-    }
-    var sortedApps: [AppUsage] {
-        guard let snapshot else { return [] }
-        return snapshot.apps.sorted {
-            let a = selectedMetric == .cpu ? $0.cpu : Double($0.memory)
-            let b = selectedMetric == .cpu ? $1.cpu : Double($1.memory)
-            return a == b ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : a > b
-        }
     }
     var selectedApp: AppUsage? { snapshot?.apps.first { $0.id == selectedAppID } }
     var menuTitle: String {
@@ -118,14 +187,21 @@ final class MonitorModel: ObservableObject {
     }
     var advice: String {
         guard let snapshot, snapshot.cpu != nil else { return "Your first live reading will arrive in a few seconds." }
-        let apps = snapshot.apps.filter { canQuit($0) }
         if pressure == 2 || pressure == 4 {
-            if let largest = apps.max(by: { $0.memory < $1.memory }) {
+            var largest: AppUsage?
+            for app in snapshot.apps where canQuit(app) {
+                if largest == nil || app.memory > largest!.memory { largest = app }
+            }
+            if let largest {
                 return "\(largest.name) uses \(formatBytes(largest.memory)). If you’re finished with it, save your work and quit it to make room."
             }
             return "Memory is under pressure. Open Activity Monitor to inspect it; no app available for a normal quit is using measurable memory."
         }
-        if let busiest = apps.max(by: { $0.cpu < $1.cpu }), busiest.cpu > 60 {
+        var busiest: AppUsage?
+        for app in snapshot.apps where app.cpu > 60 && canQuit(app) {
+            if busiest == nil || app.cpu > busiest!.cpu { busiest = app }
+        }
+        if let busiest {
             return "\(busiest.name) is busiest right now. If that’s unexpected, pause its work or close unused windows."
         }
         if (snapshot.cpu ?? 0) >= 85 {
@@ -142,6 +218,8 @@ final class MonitorModel: ObservableObject {
     }
     func runningApp(for usage: AppUsage) -> NSRunningApplication? {
         guard let path = usage.appPath else { return nil }
+        if let cached = regularAppsByPath[path], !cached.isTerminated { return cached }
+        guard regularAppsByPath.isEmpty else { return nil }
         return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == path && $0.activationPolicy == .regular }
     }
     func canQuit(_ usage: AppUsage) -> Bool {

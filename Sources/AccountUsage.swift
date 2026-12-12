@@ -92,13 +92,60 @@ final class AccountUsage {
     private var fastUntil = Date.distantPast // After Connect, poll every 30s for 5 min to pick up the new login.
     var writeError: String?
 
-    func read() -> [ProviderUsage] {
-        providerOrder.compactMap { name in
-            let url = Self.directory.appendingPathComponent("\(name)-usage.json")
-            let record = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(UsageRecord.self, from: $0) }
-            // Providers that aren't set up have no file and no tile.
-            return record != nil || name == "claude" || name == "codex" ? ProviderUsage(id: name, record: record) : nil
+    private struct CachedFile {
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let size: off_t
+        let record: UsageRecord?
+    }
+    private var fileCache: [String: CachedFile] = [:]
+    private var cachedUsage: [ProviderUsage] = []
+    private var lastReadCheck = Date.distantPast
+    private var forceReload = true
+    private let decoder = JSONDecoder()
+
+    private let publishQueue = DispatchQueue(label: "app.pulse.publish", qos: .utility)
+    private var didEnsureDirectory = false
+    private var lastPublishTime = Date.distantPast
+    private var lastPublishedSignature = ""
+
+    func read(force: Bool = false) -> [ProviderUsage] {
+        let now = Date()
+        if !force && !forceReload && !cachedUsage.isEmpty && now.timeIntervalSince(lastReadCheck) < 15 {
+            return cachedUsage
         }
+        forceReload = false
+        lastReadCheck = now
+        let dirPath = Self.directory.path
+        var changed = cachedUsage.isEmpty
+        var nextCache = fileCache
+        for name in providerOrder {
+            let path = "\(dirPath)/\(name)-usage.json"
+            var st = stat()
+            if stat(path, &st) == 0 {
+                let sec = st.st_mtimespec.tv_sec
+                let nsec = st.st_mtimespec.tv_nsec
+                let size = st.st_size
+                if let existing = fileCache[name], existing.mtimeSec == sec, existing.mtimeNsec == nsec, existing.size == size {
+                    continue
+                }
+                let record = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? decoder.decode(UsageRecord.self, from: $0) }
+                nextCache[name] = CachedFile(mtimeSec: sec, mtimeNsec: nsec, size: size, record: record)
+                changed = true
+            } else if fileCache[name] != nil {
+                nextCache.removeValue(forKey: name)
+                changed = true
+            }
+        }
+        if changed {
+            fileCache = nextCache
+            cachedUsage = providerOrder.compactMap { name in
+                let record = fileCache[name]?.record
+                // Providers that aren't set up have no file and no tile.
+                return record != nil || name == "claude" || name == "codex" ? ProviderUsage(id: name, record: record) : nil
+            }
+        }
+        return cachedUsage
     }
     func refreshIfNeeded() {
         guard Date().timeIntervalSince(lastRefresh) >= (Date() < fastUntil ? 30 : 300), process?.isRunning != true,
@@ -110,6 +157,9 @@ final class AccountUsage {
         task.standardInput = input
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
+        task.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async { self?.forceReload = true }
+        }
         do { try task.run(); process = task } catch { process = nil; return }
         // Cursor's key goes over stdin for this one run (never argv, env or disk), and only after Connect.
         // The Keychain read can wait on a macOS prompt, so it happens off the main thread.
@@ -192,16 +242,16 @@ final class AccountUsage {
               (try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)) != nil else { return }
         NSWorkspace.shared.open(script)
     }
-    /// Whether an admin key is saved for this provider (checks the Keychain entry exists; never reads the key).
+    /// Whether an admin key is saved for this provider (checks Keychain attributes only; never reads the secret).
     func hasKey(_ provider: String) -> Bool {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["find-generic-password", "-s", "Pulse: \(provider)-admin-key"]
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-        guard (try? task.run()) != nil else { return false }
-        task.waitUntilExit()
-        return task.terminationStatus == 0
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "Pulse: \(provider)-admin-key",
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecReturnAttributes as String: true
+        ]
+        var item: CFTypeRef?
+        return SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
     }
     /// Saves (or, when empty, removes) an admin API key in the Keychain for the bridge to read.
     /// The key goes to `security` on stdin, never on a command line, and is limited to key characters.
@@ -220,27 +270,42 @@ final class AccountUsage {
         input.fileHandleForWriting.write(command.data(using: .utf8)!)
         input.fileHandleForWriting.closeFile()
         task.waitUntilExit()
-        fastUntil = Date().addingTimeInterval(120); lastRefresh = .distantPast
+        fastUntil = Date().addingTimeInterval(120); lastRefresh = .distantPast; forceReload = true
         return true
     }
     func publish(_ snapshot: Snapshot, providers: [ProviderUsage], pressure: Int, cpuHistory: [Double]) {
         let sustainedCPU = cpuHistory.count >= 10 && cpuHistory.suffix(10).allSatisfy { $0 >= 90 }
         let machine = pressure == 4 ? "pause" : pressure == 2 || sustainedCPU ? "conserve" : snapshot.cpu == nil ? "unknown" : "continue"
+        // Write at least every 9s (inside staleAfterSeconds: 15), or right away if advice/pressure changes.
+        let signature = "\(machine)|\(pressure)|" + providers.map { "\($0.id):\($0.recommendation):\($0.record?.updatedAt ?? 0)" }.joined(separator: ",")
+        let now = snapshot.date
+        guard signature != lastPublishedSignature || now.timeIntervalSince(lastPublishTime) >= 9 else { return }
+        lastPublishedSignature = signature
+        lastPublishTime = now
         let accounts = Dictionary(uniqueKeysWithValues: providers.map { provider in
             (provider.id, ["recommendation": provider.recommendation,
                            "usedPercent": provider.limiting?.usedPercent as Any? ?? NSNull(),
                            "resetsAt": provider.limiting?.resetsAt as Any? ?? NSNull(),
                            "updatedAt": provider.record?.updatedAt as Any? ?? NSNull()] as [String: Any])
         })
-        let data: [String: Any] = ["updatedAt": snapshot.date.timeIntervalSince1970, "staleAfterSeconds": 15,
+        let data: [String: Any] = ["updatedAt": now.timeIntervalSince1970, "staleAfterSeconds": 15,
                                   "advisoryOnly": true, "machine": machine,
                                   "memoryPressure": pressure, "cpuPercent": snapshot.cpu as Any? ?? NSNull(), "accounts": accounts]
-        do {
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            let encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
-            try encoded.write(to: Self.directory.appendingPathComponent("agent-status.json"), options: .atomic)
-            writeError = nil
-        } catch { writeError = "Agent status could not be saved." }
+        let dir = Self.directory
+        let needsDir = !didEnsureDirectory
+        publishQueue.async { [weak self] in
+            do {
+                if needsDir {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    DispatchQueue.main.async { self?.didEnsureDirectory = true }
+                }
+                let encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+                try encoded.write(to: dir.appendingPathComponent("agent-status.json"), options: .atomic)
+                DispatchQueue.main.async { self?.writeError = nil }
+            } catch {
+                DispatchQueue.main.async { self?.writeError = "Agent status could not be saved." }
+            }
+        }
     }
 }
 
@@ -275,7 +340,19 @@ private let appLogos: [String: NSImage] = providerAppIDs.compactMapValues { bund
     NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) }
 }
 
+private struct DialCacheKey: Hashable {
+    let id: String
+    let usedHalfPercent: Int?
+    let appearance: String
+}
+private var dialImageCache: [DialCacheKey: NSImage] = [:]
+
 func providerDial(_ id: String, used: Double?) -> NSImage {
+    let bucket = used.map { Int((min(100, max(0, $0)) * 2).rounded()) }
+    let appearance = NSApp?.effectiveAppearance.name.rawValue ?? ""
+    let key = DialCacheKey(id: id, usedHalfPercent: bucket, appearance: appearance)
+    if let cached = dialImageCache[key] { return cached }
+    if dialImageCache.count > 64 { dialImageCache.removeAll(keepingCapacity: true) }
     let image = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { _ in
         let ring = NSBezierPath(ovalIn: NSRect(x: 2, y: 2, width: 20, height: 20))
         ring.lineWidth = 1.8
@@ -305,5 +382,6 @@ func providerDial(_ id: String, used: Double?) -> NSImage {
         return true
     }
     image.isTemplate = false
+    dialImageCache[key] = image
     return image
 }

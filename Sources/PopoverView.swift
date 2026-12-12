@@ -202,6 +202,7 @@ struct PopoverView: View {
 
     private func providerTile(_ provider: ProviderUsage) -> some View {
         let isPinned = model.pinned.contains(provider.id)
+        let reduce = reduceMotion
         return Button { model.togglePin(provider.id) } label: {
             HStack(spacing: 5) {
                 Image(nsImage: providerDial(provider.id, used: provider.limiting?.usedPercent))
@@ -220,14 +221,14 @@ struct PopoverView: View {
             .overlay(alignment: .topTrailing) {
                 if isPinned {
                     Image(systemName: "pin.fill").font(.system(size: 7)).foregroundStyle(.secondary).padding(4)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.2).combined(with: .opacity))
+                        .transition(reduce ? .opacity : .scale(scale: 0.2).combined(with: .opacity))
                 }
             }
-            .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.45), value: isPinned)
+            .animation(reduce ? nil : .spring(duration: 0.35, bounce: 0.45), value: isPinned)
             .contentShape(Rectangle())
             // A small bounce whenever this tile is pinned or unpinned.
             .keyframeAnimator(initialValue: 1.0, trigger: isPinned) { content, scale in
-                content.scaleEffect(reduceMotion ? 1 : scale)
+                content.scaleEffect(reduce ? 1 : scale)
             } keyframes: { _ in
                 SpringKeyframe(0.93, duration: 0.09)
                 SpringKeyframe(1.04, duration: 0.14, spring: .bouncy)
@@ -522,6 +523,7 @@ struct AddKeysView: View {
     @State private var showKeys = false
     @State private var showNeon = false
     @State private var neonKey = ""
+    @State private var appURLs: [String: URL] = [:]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("AI tools").font(.system(size: 12, weight: .semibold))
@@ -546,8 +548,7 @@ struct AddKeysView: View {
     /// One tool: a check when Pulse is reading it, otherwise what to do in plain words (with a button when one click fixes it).
     @ViewBuilder private func toolRow(_ id: String) -> some View {
         let reading = model.accountUsage.first { $0.id == id }.map { !$0.activeWindows.isEmpty || $0.localTokens != nil } ?? false
-        let appURL = ["cursor": "com.todesktop.230313mzl4w4u92", "codex": "com.openai.codex"][id]
-            .flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        let appURL = appURLs[id]
         HStack(spacing: 6) {
             Text(providerNames[id] ?? id).lineLimit(1).frame(width: 74, alignment: .leading)
             if reading {
@@ -595,5 +596,9 @@ struct AddKeysView: View {
             SecureField(prompt, text: text)
         }
     }
-    private func refresh() { saved = Set(["openai", "anthropic", "neon"].filter { model.hasKey($0) }) }
+    private func refresh() {
+        saved = Set(["openai", "anthropic", "neon"].filter { model.hasKey($0) })
+        appURLs = ["cursor": "com.todesktop.230313mzl4w4u92", "codex": "com.openai.codex"]
+            .compactMapValues { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    }
 }

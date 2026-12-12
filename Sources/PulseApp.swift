@@ -7,7 +7,8 @@ final class PulsePanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }
     /// While hidden, the built SwiftUI view is detached (so it does no work) but kept for an instant reopen.
     private(set) var parked: NSView?
-    override func orderOut(_ sender: Any?) { super.orderOut(sender); park() }
+    var onHide: (() -> Void)?
+    override func orderOut(_ sender: Any?) { super.orderOut(sender); park(); onHide?() }
     func park() { if let view = contentView { parked = view; contentView = nil } }
     func unpark() { if let view = parked { contentView = view; parked = nil } }
 }
@@ -18,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: PulsePanel!
     private let model = MonitorModel()
     private var captureStarted = false
+    private let isCapturing = CommandLine.arguments.contains("--capture")
     private var outsideClick: Any?
     private let hoverTracker = HoverTracker()
     // Pin/unpin bounce for menu bar dials: ids animating in or out, with their start time.
@@ -26,9 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dialTimer: Timer?
     private var drewDials = false
     private var statusWidth: CGFloat = 0
+    private var hasDrawnStatus = false
+    private var lastDrawnLayoutKey = ""
+    private var lastAccessibilityLabel = ""
     // Notch fit: when macOS hides Pulse for lack of menu bar room, drop the graphs and the second readout.
     // 0 full · 1 no graphs, both readouts · 2 dials + first readout only
     private var compactLevel = 0
+    private var frontmostBundleID: String?
     private var lastFrontApp: String?
     private var compactSince = Date.distantPast
     private var hoverPanel: NSPanel!
@@ -62,22 +68,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.onHide = { [weak self] in self?.model.setPanelVisible(false) }
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             if !UserDefaults.standard.bool(forKey: "panelPinned") { self?.panel.orderOut(nil) }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontAppChanged(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         model.onUpdate = { [weak self] in
             self?.updateStatus()
             self?.captureIfReady()
         }
+        if CommandLine.arguments.contains("--show") || isCapturing {
+            model.forceProcessSampling = true
+        }
         updateStatus()
         model.start()
         // Pre-build the panel so the first click opens instantly too.
-        if let button = statusItem.button, let window = button.window, let screen = window.screen ?? NSScreen.main {
-            buildPanelContent(panelFrame(anchor: window.convertToScreen(button.convert(button.bounds, to: nil)), visibleFrame: screen.visibleFrame).size)
+        if let screen = placedScreen() ?? NSScreen.main ?? NSScreen.screens.first {
+            let anchor = statusAnchor(on: screen)
+            buildPanelContent(panelFrame(anchor: anchor, visibleFrame: screen.visibleFrame).size)
             panel.park()
         }
-        if CommandLine.arguments.contains("--show") || CommandLine.arguments.contains("--capture") {
+        if CommandLine.arguments.contains("--show") || isCapturing {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.togglePopover() }
         }
     }
@@ -130,9 +143,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The screen whose menu bar currently holds Pulse's status item, or nil when macOS hides/blocks it
+    /// (on macOS 26 a blocked status item's backing window sits at y = 0 instead of the top menu bar).
+    private func placedScreen() -> NSScreen? {
+        guard statusItem.isVisible, let w = statusItem.button?.window, w.frame.width > 1 else { return nil }
+        return NSScreen.screens.first { $0.frame.intersects(w.frame) && w.frame.minY >= $0.frame.maxY - 80 }
+    }
+
+    private func isStatusItemPlaced() -> Bool { placedScreen() != nil }
+
+    private func statusAnchor(on screen: NSScreen) -> NSRect {
+        if placedScreen() != nil, let button = statusItem.button, let window = button.window {
+            return window.convertToScreen(button.convert(button.bounds, to: nil))
+        }
+        return NSRect(x: screen.visibleFrame.maxX - 60, y: screen.visibleFrame.maxY, width: 40, height: 22)
+    }
+
     /// frameOnly: an animation frame. Redraw the image and nothing else (no hover card, no accessibility text).
     func updateStatus(frameOnly: Bool = false) {
         if !frameOnly { fitMenuBar() }
+        // If macOS is hiding Pulse (blocked in Menu Bar settings or no room even after shrinking),
+        // skip redundant 3s redraws unless layout width inputs (compactLevel / readout / pins) changed.
+        let layoutKey = "\(compactLevel)|\(model.menuReadout)|\(model.pinned.prefix(3).joined(separator: ","))"
+        if hasDrawnStatus && !isCapturing && dialMotion.isEmpty && layoutKey == lastDrawnLayoutKey && !isStatusItemPlaced() {
+            if hoverPanel?.isVisible == true { hoverPanel.orderOut(nil) }
+            return
+        }
         let providers = model.accountUsage
         // Pinned tools (max 3) become dials; everything after them shifts to fit.
         let pinned = Array(model.pinned.prefix(3))
@@ -144,8 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A dial's slot grows and shrinks with it, so neighbours slide rather than jump.
         let dialsWidth = dials.reduce(CGFloat(0)) { $0 + 28 * min(1, $1.scale) }
         let start = dialsWidth + (dialsWidth > 0.5 ? 2 : 0)
-        let graph = menuGraph(isCPU: model.menuMetric == .cpu)
-        let memoryGraph = menuGraph(isCPU: false)
+        let firstGraphValues = Array((model.menuMetric == .cpu ? model.cpuHistory.values : model.memoryHistory.values).suffix(20))
+        let firstGraphIsCPU = model.menuMetric == .cpu
+        let memoryGraphValues = Array(model.memoryHistory.values.suffix(20))
         let title = model.menuTitle
         let labels = title.components(separatedBy: "  ")
         // Decide the layout once, here; the image draws later, so it must use these values, not live state.
@@ -171,10 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if size > 0.5 { dial.image.draw(in: NSRect(x: x + 12 * min(1, dial.scale) - size / 2, y: 12 - size / 2, width: size, height: size)) }
                 x += 28 * min(1, dial.scale)
             }
-            if showGraphs { graph.draw(in: NSRect(x: start, y: 3, width: 32, height: 18)) }
+            if showGraphs { Self.drawMenuGraph(values: firstGraphValues, isCPU: firstGraphIsCPU, in: NSRect(x: start, y: 3, width: 32, height: 18)) }
             first.draw(at: NSPoint(x: start + graphGap, y: 5), withAttributes: attributes)
             if both {
-                if showGraphs { memoryGraph.draw(in: NSRect(x: memoryX, y: 3, width: 32, height: 18)) }
+                if showGraphs { Self.drawMenuGraph(values: memoryGraphValues, isCPU: false, in: NSRect(x: memoryX, y: 3, width: 32, height: 18)) }
                 second.draw(at: NSPoint(x: memoryX + graphGap, y: 5), withAttributes: attributes)
             }
             return true
@@ -182,11 +219,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         image.isTemplate = false
         statusItem.button?.title = ""
         statusItem.button?.image = image
+        hasDrawnStatus = true
+        lastDrawnLayoutKey = layoutKey
         if frameOnly { return }
         let summary = (["Pulse · " + title] + providers.map(\.summary)).joined(separator: "\n")
         // The hover card replaces the slow system tooltip; VoiceOver still gets the summary.
-        statusItem.button?.setAccessibilityLabel(summary)
+        if summary != lastAccessibilityLabel {
+            lastAccessibilityLabel = summary
+            statusItem.button?.setAccessibilityLabel(summary)
+        }
         if hoverPanel?.isVisible == true { showHoverCard() }
+    }
+
+    @objc private func frontAppChanged(_ notification: Notification) {
+        frontmostBundleID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
     }
 
     /// macOS hides menu bar items that don't fit beside the notch (busy app menus, a screen-share
@@ -196,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = statusItem.button?.window else { return }
         let hidden = !window.occlusionState.contains(.visible)
             || (window.screen?.auxiliaryTopRightArea).map { window.frame.minX < $0.minX - 1 } == true
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let front = frontmostBundleID
         defer { lastFrontApp = front }
         if hidden && compactLevel < 2 {
             // Shrink one step at a time: drop the graphs first, then the second readout.
@@ -215,11 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// If it stays hidden for 3 minutes, say where to turn it back on.
     private var hiddenSince: Date?
     private func warnIfHidden() {
-        let window = statusItem.button?.window
         // Only the hard signal: no on-screen place at all. Occlusion alone also happens with a full-screen app,
         // a sleeping display or a locked screen, which aren't problems.
-        let placed = window.map { w in NSScreen.screens.contains { $0.frame.intersects(w.frame) } && w.frame.width > 1 } ?? false
-        let hidden = !statusItem.isVisible || !placed
+        let hidden = !isStatusItemPlaced()
         guard hidden else { hiddenSince = nil; return }
         if hiddenSince == nil { hiddenSince = Date() }
         if let since = hiddenSince, Date().timeIntervalSince(since) > 180 {
@@ -293,32 +337,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverPanel.orderFront(nil)
     }
 
-    private func menuGraph(isCPU: Bool) -> NSImage {
-        let values = Array((isCPU ? model.cpuHistory.values : model.memoryHistory.values).suffix(20))
-        let image = NSImage(size: NSSize(width: 38, height: 18), flipped: false) { rect in
-            guard let last = values.last else {
-                NSColor.secondaryLabelColor.setFill()
-                NSBezierPath(roundedRect: NSRect(x: 2, y: 8, width: 34, height: 2), xRadius: 1, yRadius: 1).fill()
-                return true
-            }
-            let color: NSColor = isCPU ? (last >= 85 ? .systemOrange : .systemTeal) : .systemBlue
-            let line = NSBezierPath()
-            let points = values.enumerated().map { index, value in
-                NSPoint(x: 2 + 34 * Double(index) / Double(max(1, values.count - 1)), y: 2 + 14 * min(100, max(0, value)) / 100)
-            }
-            line.move(to: points[0])
-            for point in points.dropFirst() { line.line(to: point) }
-            let area = line.copy() as! NSBezierPath
-            area.line(to: NSPoint(x: points.last!.x, y: 1))
-            area.line(to: NSPoint(x: points[0].x, y: 1)); area.close()
-            color.withAlphaComponent(0.18).setFill(); area.fill()
-            color.setStroke(); line.lineWidth = 1.6; line.lineJoinStyle = .round; line.stroke()
-            color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: points.last!.x - 1.5, y: points.last!.y - 1.5, width: 3, height: 3)).fill()
-            return true
+    private static func drawMenuGraph(values: [Double], isCPU: Bool, in rect: NSRect) {
+        let scaleX = rect.width / 38
+        let scaleY = rect.height / 18
+        guard let last = values.last else {
+            NSColor.secondaryLabelColor.setFill()
+            NSBezierPath(roundedRect: NSRect(x: rect.minX + 2 * scaleX, y: rect.minY + 8 * scaleY,
+                                             width: 34 * scaleX, height: 2 * scaleY), xRadius: 1, yRadius: 1).fill()
+            return
         }
-        image.isTemplate = false
-        return image
+        let color: NSColor = isCPU ? (last >= 85 ? .systemOrange : .systemTeal) : .systemBlue
+        let line = NSBezierPath()
+        let denom = Double(max(1, values.count - 1))
+        var firstPoint = NSPoint.zero
+        var lastPoint = NSPoint.zero
+        for (index, value) in values.enumerated() {
+            let pt = NSPoint(x: rect.minX + (2 + 34 * Double(index) / denom) * scaleX,
+                             y: rect.minY + (2 + 14 * min(100, max(0, value)) / 100) * scaleY)
+            if index == 0 { firstPoint = pt; line.move(to: pt) } else { line.line(to: pt) }
+            lastPoint = pt
+        }
+        let area = line.copy() as! NSBezierPath
+        area.line(to: NSPoint(x: lastPoint.x, y: rect.minY + 1 * scaleY))
+        area.line(to: NSPoint(x: firstPoint.x, y: rect.minY + 1 * scaleY))
+        area.close()
+        color.withAlphaComponent(0.18).setFill(); area.fill()
+        color.setStroke(); line.lineWidth = 1.6 * min(scaleX, scaleY); line.lineJoinStyle = .round; line.stroke()
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: lastPoint.x - 1.5 * scaleX, y: lastPoint.y - 1.5 * scaleY,
+                                    width: 3 * scaleX, height: 3 * scaleY)).fill()
     }
 
     @objc func togglePopover() {
@@ -331,13 +378,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showPanel() {
         // If macOS is hiding the menu bar icon, open under the top-right corner instead, so opening
         // Pulse from Spotlight or Applications always shows the panel.
-        let button = statusItem.button, window = button?.window
-        let placed = window.flatMap { w in NSScreen.screens.first { $0.frame.intersects(w.frame) && w.frame.width > 1 } }
-        guard let screen = placed ?? NSScreen.main else { return }
-        let anchor = placed != nil && button != nil && window != nil
-            ? window!.convertToScreen(button!.convert(button!.bounds, to: nil))
-            : NSRect(x: screen.visibleFrame.maxX - 60, y: screen.visibleFrame.maxY, width: 40, height: 22)
+        guard let screen = placedScreen() ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let anchor = statusAnchor(on: screen)
         let frame = panelFrame(anchor: anchor, visibleFrame: screen.visibleFrame)
+        model.setPanelVisible(true)
         // Built once and reused so clicks open instantly; rebuilt only if the display size changes.
         panel.unpark()
         if panel.contentView == nil || panel.frame.size != frame.size { buildPanelContent(frame.size) }
