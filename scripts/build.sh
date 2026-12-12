@@ -17,7 +17,7 @@ cat > build.noindex/Pulse.app/Contents/Info.plist <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Pulse</string>
-<key>CFBundleIdentifier</key><string>local.koz46.pulse</string>
+<key>CFBundleIdentifier</key><string>co.123cheese.pulse</string>
 <key>CFBundleName</key><string>Pulse</string>
 <key>CFBundleDisplayName</key><string>Pulse</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -40,6 +40,6 @@ identity=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Ap
 if [[ -n "$identity" ]]; then
   codesign --force --sign "$identity" build.noindex/Pulse.app
 else
-  codesign --force --sign - -r='designated => identifier "local.koz46.pulse"' build.noindex/Pulse.app
+  codesign --force --sign - -r='designated => identifier "co.123cheese.pulse"' build.noindex/Pulse.app
 fi
 printf 'Built %s/build.noindex/Pulse.app\n' "$PWD"

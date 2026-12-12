@@ -80,9 +80,9 @@ Deciding between a plan and API billing? This adds up every Claude Code and Code
 ## Uninstall
 
 ```sh
-osascript -e 'tell application id "local.koz46.pulse" to quit'
+osascript -e 'tell application id "co.123cheese.pulse" to quit'
 rm -rf ~/Applications/Pulse.app ~/Library/Application\ Support/Pulse
-defaults delete local.koz46.pulse
+defaults delete co.123cheese.pulse
 security delete-generic-password -s "Pulse: openai-admin-key"; security delete-generic-password -s "Pulse: anthropic-admin-key"
 ```
 

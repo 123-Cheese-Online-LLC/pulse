@@ -17,7 +17,7 @@ curl -fsSL --max-time 300 "https://codeload.github.com/123-Cheese-Online-LLC/pul
 PULSE_COMMIT=$sha ./scripts/build.sh
 
 # Built fine: quit Pulse (it's waiting on this script), swap, relaunch.
-osascript -e 'tell application id "local.koz46.pulse" to quit' || kill "$pid" || true
+osascript -e 'tell application id "co.123cheese.pulse" to quit' || osascript -e 'tell application id "local.koz46.pulse" to quit' || kill "$pid" || true
 for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
 rm -rf "$app.old"

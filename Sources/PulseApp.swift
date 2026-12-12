@@ -41,6 +41,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverWork: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // One-time preference migration from the old bundle ID (local.koz46.pulse -> co.123cheese.pulse).
+        if !UserDefaults.standard.bool(forKey: "migratedFromLegacyBundleID") {
+            if let legacy = UserDefaults(suiteName: "local.koz46.pulse")?.dictionaryRepresentation() {
+                for key in ["claudeOnboardingDone", "cursorConnected", "menuReadout", "notifiedUpdate", "panelPinned", "pinnedProviders", "showUnits", "autoUpdate"] {
+                    if UserDefaults.standard.object(forKey: key) == nil, let value = legacy[key] {
+                        UserDefaults.standard.set(value, forKey: key)
+                    }
+                }
+            }
+            UserDefaults.standard.set(true, forKey: "migratedFromLegacyBundleID")
+        }
         UserDefaults.standard.register(defaults: ["panelPinned": true])
         NSApplication.shared.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: 160)

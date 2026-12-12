@@ -61,6 +61,7 @@ ok "command line tools"
 section "building pulse"
 note "usually under a minute; longer if your Mac is busy"
 spin "compiling…" "compiled" ./scripts/build.sh
+osascript -e 'tell application id "co.123cheese.pulse" to quit' >/dev/null 2>&1 || true
 osascript -e 'tell application id "local.koz46.pulse" to quit' >/dev/null 2>&1 || true
 mkdir -p ~/Applications
 rm -rf ~/Applications/Pulse.app
@@ -93,7 +94,7 @@ else
   note "Claude Code isn't installed, so Pulse shows Claude tokens used (if any)."
   note "for exact limits later: install Claude Code (https://claude.com/claude-code), then click Connect in Pulse."
 fi
-defaults write local.koz46.pulse claudeOnboardingDone -bool true  # Already handled here; skip the in-app card.
+defaults write co.123cheese.pulse claudeOnboardingDone -bool true  # Already handled here; skip the in-app card.
 ok "codex, copilot and gemini are detected automatically"
 
 # 4. Launch
