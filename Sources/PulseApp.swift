@@ -42,20 +42,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverWork: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // One-time preference migration from the old bundle ID (local.koz46.pulse -> co.123cheese.pulse).
-        if !UserDefaults.standard.bool(forKey: "migratedFromLegacyBundleID") {
-            if let legacy = UserDefaults(suiteName: "local.koz46.pulse")?.dictionaryRepresentation() {
+        // One-time settings migration from earlier bundle IDs. Each change was a way out of macOS 26's menu bar
+        // blocked list (see the duplicate-copy check below); newest first, so the latest settings win.
+        if !UserDefaults.standard.bool(forKey: "migratedPrefsToPulsebar") {
+            for old in ["co.123cheese.pulse", "local.koz46.pulse"] {
+                guard let legacy = UserDefaults(suiteName: old)?.dictionaryRepresentation() else { continue }
                 for key in ["claudeOnboardingDone", "cursorConnected", "menuReadout", "notifiedUpdate", "panelPinned", "pinnedProviders", "showUnits", "autoUpdate"] {
                     if UserDefaults.standard.object(forKey: key) == nil, let value = legacy[key] {
                         UserDefaults.standard.set(value, forKey: key)
                     }
                 }
             }
-            UserDefaults.standard.set(true, forKey: "migratedFromLegacyBundleID")
+            UserDefaults.standard.set(true, forKey: "migratedPrefsToPulsebar")
         }
         UserDefaults.standard.register(defaults: ["panelPinned": true])
         NSApplication.shared.setActivationPolicy(.accessory)
-        statusItem = NSStatusBar.system.statusItem(withLength: 160)
+        // macOS 26 puts an app on its menu bar blocked list when two copies with the same bundle ID both add
+        // a menu bar item, and that block outlives both. So: a second copy quits, and screenshot runs use a
+        // private status bar that never reaches the real menu bar.
+        if !isCapturing, let me = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: me).contains(where: { $0 != .current }) {
+            NSApplication.shared.terminate(nil)
+            return
+        }
+        statusItem = (isCapturing ? NSStatusBar() : NSStatusBar.system).statusItem(withLength: 160)
         if let button = statusItem.button {
             button.imagePosition = .imageOnly
             button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
