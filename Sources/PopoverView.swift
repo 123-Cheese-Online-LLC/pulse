@@ -265,6 +265,7 @@ struct PopoverView: View {
                 }
             }
         }.help(model.advice).frame(maxWidth: .infinity, alignment: .leading)
+         .padding(.bottom, 8)  // breathing room before the app list
     }
 
     private var apps: some View {
