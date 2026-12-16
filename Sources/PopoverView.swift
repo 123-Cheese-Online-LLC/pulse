@@ -140,9 +140,10 @@ struct PopoverView: View {
             Spacer()
             HStack(spacing: 5) {
                 Circle()
-                    .fill(model.snapshot == nil ? Color.secondary : Color.green)
-                    .frame(width: 5, height: 5)
-                    .opacity(model.snapshot == nil || reduceMotion ? 1 : (livePulse ? 0.25 : 1))
+                    .fill(model.snapshot == nil ? Color.secondary : Color(red: 0.2, green: 0.9, blue: 0.4))
+                    .frame(width: 6, height: 6)
+                    .shadow(color: model.snapshot == nil ? .clear : Color(red: 0.2, green: 0.9, blue: 0.4).opacity(0.7), radius: 3)
+                    .opacity(model.snapshot == nil || reduceMotion ? 1 : (livePulse ? 0.55 : 1))
                     .onAppear {
                         guard !reduceMotion else { return }
                         withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
@@ -546,6 +547,7 @@ struct PopoverView: View {
                 }
             }
         }.help(model.advice).frame(maxWidth: .infinity, alignment: .leading)
+         .padding(.top, 6)     // breathing room below the AI tiles
          .padding(.bottom, 8)  // breathing room before the app list
     }
 
