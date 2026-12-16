@@ -1,11 +1,19 @@
 import SwiftUI
 
 
+private enum PanelTab { case monitor, clocks }
+
 struct PopoverView: View {
     @ObservedObject var model: MonitorModel
     @ObservedObject private var updater = Updater.shared
     var panelSize = CGSize(width: 340, height: 560)
     private var compact: Bool { panelSize.height < 500 }
+    @State private var tab: PanelTab = .monitor
+    @State private var tabSwitchCount = 0
+    @Namespace private var tabSwitch
+    @State private var newClockLabel = ""
+    @State private var customMinutes = ""
+    @State private var livePulse = false
     @State private var quitCandidate: AppUsage?
     @State private var showInfo = false
     @State private var showTip = false
@@ -16,36 +24,69 @@ struct PopoverView: View {
     @AppStorage("panelPinned") private var panelPinned = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var spring: Animation? { reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.14) }
+    private var tabSpring: Animation? { reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.2) }
     private var reveal: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)) }
+    private var tabTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.985)))
+    }
     private var isCPU: Bool { model.selectedMetric == .cpu }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().opacity(0.55)
+            ZStack {
+                if tab == .monitor {
+                    monitorContent.transition(tabTransition)
+                } else {
+                    clockContent.transition(tabTransition)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tab)
+            Divider().opacity(0.55)
+            footer
+        }
+        .frame(width: panelSize.width, height: panelSize.height)
+        .background(PanelGlass())
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .tint(.primary)
+    }
+
+    private var monitorContent: some View {
+        VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 14) {
                     resourceChart(.cpu)
                     Divider().frame(height: 86)
                     resourceChart(.memory)
                 }
+                .glassReveal(order: 0, animate: tabSwitchCount > 0)
                 accountSummary
-                if !claudeOnboardingDone && claudeNeedsConnect { claudeOnboarding }
-                if updater.state != .idle { updateRow }
-            }.padding(.horizontal, 16).padding(.vertical, 10)
+                    .glassReveal(order: 1, animate: tabSwitchCount > 0)
+                if !claudeOnboardingDone && claudeNeedsConnect {
+                    claudeOnboarding.glassReveal(order: 2, animate: tabSwitchCount > 0)
+                }
+                if updater.state != .idle {
+                    updateRow.glassReveal(order: 2, animate: tabSwitchCount > 0)
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 8)
             Divider().opacity(0.55)
             ScrollViewReader { proxy in
               ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     guidance
+                        .glassReveal(order: 2, animate: tabSwitchCount > 0)
                     apps.id("apps-top")
+                        .glassReveal(order: 3, animate: tabSwitchCount > 0)
                     if let selected = model.selectedApp { detail(selected).id("app-detail").transition(reveal) }
                     else if model.selectedAppID != nil {
                         Text("This app is no longer running.").font(.callout).foregroundStyle(.secondary)
                     }
                     if model.selectedApp == nil, let message = model.message { messageRow(message) }
                     if showInfo { information.transition(reveal) }
-                }.padding(.horizontal, 16).padding(.vertical, 10)
+                }.padding(.horizontal, 16).padding(.vertical, 7)
                   .animation(spring, value: model.selectedAppID)
                   .animation(spring, value: showInfo)
               }.onChange(of: model.selectedAppID) { _, value in
@@ -55,14 +96,7 @@ struct PopoverView: View {
                   }
               }
             }
-            Divider().opacity(0.55)
-            footer
         }
-        .frame(width: panelSize.width, height: panelSize.height)
-        .background(PanelGlass())
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        .tint(.primary)
     }
 
     /// Update available / in progress / result. Plain words; the friend using this may never open Terminal.
@@ -102,11 +136,19 @@ struct PopoverView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "waveform.path").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            Text("Pulse").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            tabToggle
             Spacer()
             HStack(spacing: 5) {
-                Circle().fill(Color.secondary).frame(width: 5, height: 5)
+                Circle()
+                    .fill(model.snapshot == nil ? Color.secondary : Color.green)
+                    .frame(width: 5, height: 5)
+                    .opacity(model.snapshot == nil || reduceMotion ? 1 : (livePulse ? 0.25 : 1))
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                            livePulse = true
+                        }
+                    }
                 Text(model.snapshot == nil ? "CONNECTING" : "LIVE").font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(1.3)
             }.foregroundStyle(.secondary).accessibilityElement(children: .combine)
             Button { panelPinned.toggle() } label: {
@@ -134,7 +176,70 @@ struct PopoverView: View {
             } label: { Image(systemName: "ellipsis.circle").font(.system(size: 16)).foregroundStyle(.secondary) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 26)
             .accessibilityLabel("Pulse settings")
-        }.padding(.horizontal, 16).padding(.vertical, 10)
+        }.padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private var tabToggle: some View {
+        let hasActiveClock = model.clocks.contains(where: \.isRunning)
+        let hasExpiredClock = model.clocks.contains { $0.isExpired(at: model.clockNow) }
+        return HStack(spacing: 2) {
+            tabButton(.monitor, icon: "waveform.path", label: "System monitor", dotColor: nil)
+            tabButton(.clocks, icon: "clock", label: "Timers and stopwatch",
+                      dotColor: tab == .monitor && (hasExpiredClock || hasActiveClock) ? (hasExpiredClock ? .orange : .teal) : nil)
+        }
+        .padding(2)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(Color.primary.opacity(0.05)))
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                LinearGradient(colors: [Color.primary.opacity(0.2), Color.primary.opacity(0.06)],
+                               startPoint: .top, endPoint: .bottom),
+                lineWidth: 0.5
+            )
+        )
+    }
+
+    private func tabButton(_ target: PanelTab, icon: String, label: String, dotColor: Color?) -> some View {
+        let selected = tab == target
+        return Button {
+            guard tab != target else { return }
+            tabSwitchCount += 1
+            withAnimation(tabSpring) { tab = target }
+        } label: {
+            ZStack {
+                if selected {
+                    Capsule()
+                        .fill(.thinMaterial)
+                        .overlay(Capsule().fill(Color.primary.opacity(0.11)))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                LinearGradient(colors: [Color.primary.opacity(0.28), Color.primary.opacity(0.05)],
+                                               startPoint: .top, endPoint: .bottom),
+                                lineWidth: 0.5
+                            )
+                        )
+                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                        .matchedGeometryEffect(id: "activeTab", in: tabSwitch)
+                }
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .overlay(alignment: .topTrailing) {
+                        if let dotColor {
+                            Circle().fill(dotColor).frame(width: 4, height: 4).offset(x: 3, y: -2)
+                        }
+                    }
+            }
+            .frame(width: 28, height: 22)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func resourceChart(_ metric: MonitorModel.Metric) -> some View {
@@ -254,6 +359,182 @@ struct PopoverView: View {
         model.pressure == 2 || model.pressure == 4 || (model.snapshot?.cpu ?? 0) >= 85
     }
 
+    private var clockContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                clockLauncher
+                    .glassReveal(order: 0, animate: true)
+                if model.clocks.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 20, weight: .light))
+                            .foregroundStyle(.tertiary)
+                        Text("No active clocks")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text("Start a stopwatch or timer above, or let Codex and Claude track time via MCP.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 230)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 42)
+                    .glassReveal(order: 1, animate: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("ACTIVE CLOCKS").tracking(1.3)
+                            Spacer()
+                            Button("Clear") { model.clearClocks() }
+                                .buttonStyle(.plain)
+                        }
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .glassReveal(order: 1, animate: true)
+                        ForEach(Array(model.clocks.enumerated()), id: \.element.id) { index, clock in
+                            clockCard(clock)
+                                .glassReveal(order: min(index + 2, 6), animate: true)
+                        }
+                    }
+                    .animation(spring, value: model.clocks.map(\.id))
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+        }
+    }
+
+    private var clockLauncher: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    model.startStopwatch(label: newClockLabel)
+                    newClockLabel = ""
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stopwatch").foregroundStyle(Color.teal)
+                        Text("Stopwatch")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 26)
+                    .background(Color.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.teal.opacity(0.28), lineWidth: 0.5))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain)
+                ForEach([5, 15, 30], id: \.self) { mins in
+                    Button {
+                        model.startTimer(minutes: Double(mins), label: newClockLabel)
+                        newClockLabel = ""
+                    } label: {
+                        Text("\(mins)m")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .frame(width: 40, height: 26)
+                            .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.blue.opacity(0.22), lineWidth: 0.5))
+                            .contentShape(RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.plain)
+                     .help("Start \(mins)-minute timer")
+                }
+            }
+            HStack(spacing: 6) {
+                TextField("Label (optional)", text: $newClockLabel)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                TextField("Min", text: $customMinutes)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 42)
+                    .padding(.horizontal, 6).padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                    .onSubmit { startCustomTimer() }
+                Button("Start") { startCustomTimer() }
+                    .controlSize(.small)
+                    .disabled((Double(customMinutes.trimmingCharacters(in: .whitespaces)) ?? 0) <= 0)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+
+    private func startCustomTimer() {
+        guard let mins = Double(customMinutes.trimmingCharacters(in: .whitespaces)), mins > 0 else { return }
+        model.startTimer(minutes: mins, label: newClockLabel)
+        newClockLabel = ""
+        customMinutes = ""
+    }
+
+    private func clockCard(_ clock: ClockEntry) -> some View {
+        let expired = clock.isExpired(at: model.clockNow)
+        let accent: Color = expired ? .orange : (clock.isTimer ? .blue : .teal)
+        let subtitle: String = {
+            if expired { return "Overtime" }
+            if !clock.isRunning { return "Paused" }
+            if clock.isTimer, let dur = clock.durationSeconds { return "\(formatClockDuration(dur)) timer" }
+            return "Running"
+        }()
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: clock.isTimer ? "timer" : "stopwatch")
+                    .font(.system(size: 12))
+                    .foregroundStyle(clock.isRunning || expired ? accent : Color.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(clock.label).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 9))
+                        .foregroundStyle(expired ? Color.orange : clock.isRunning ? accent.opacity(0.85) : Color.secondary)
+                }
+                Spacer(minLength: 4)
+                Text(clock.readout(at: model.clockNow))
+                    .font(.system(size: 17, weight: .medium, design: .monospaced)).monospacedDigit()
+                    .foregroundStyle(expired ? Color.orange : clock.isRunning ? Color.primary : Color.secondary)
+            }
+            HStack(spacing: 8) {
+                Button { model.toggleClockPause(clock.id) } label: {
+                    Label(clock.isRunning ? "Pause" : "Resume", systemImage: clock.isRunning ? "pause.fill" : "play.fill")
+                        .font(.system(size: 10))
+                }.controlSize(.small)
+                if clock.isRunning {
+                    Button { model.lapClock(clock.id) } label: {
+                        Label("Lap", systemImage: "flag").font(.system(size: 10))
+                    }.controlSize(.small)
+                }
+                Spacer()
+                Button { model.deleteClock(clock.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                 .help("Turn off")
+                 .accessibilityLabel("Turn off \(clock.label)")
+            }
+            if !clock.laps.isEmpty {
+                Divider().opacity(0.4)
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(clock.laps.suffix(4).enumerated()), id: \.offset) { _, lap in
+                        HStack {
+                            Text(lap.label).lineLimit(1)
+                            Spacer()
+                            Text(formatClockDuration(lap.elapsedSeconds)).monospacedDigit()
+                        }
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            (clock.isRunning || expired ? accent.opacity(expired ? 0.1 : 0.06) : Color.primary.opacity(0.04)),
+            in: RoundedRectangle(cornerRadius: 10)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
+            clock.isRunning || expired ? accent.opacity(expired ? 0.38 : 0.24) : Color.primary.opacity(0.08),
+            lineWidth: 0.5
+        ))
+    }
+
     private var guidance: some View {
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: needsAttention ? "exclamationmark.circle" : "checkmark.circle")
@@ -269,12 +550,12 @@ struct PopoverView: View {
     }
 
     private var apps: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             HStack {
                 Text("USING THE MOST").tracking(1.3)
                 Spacer()
                 Text(isCPU ? "% CPU" : "MEMORY").tracking(0.8)
-            }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(.secondary).padding(.bottom, 7)
+            }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(.secondary).padding(.bottom, 4)
             if model.snapshot?.processError == true {
                 Text("Process readings aren’t available. Open Activity Monitor for details.").font(.callout).foregroundStyle(.secondary)
             } else if model.sortedApps.isEmpty {
@@ -289,7 +570,7 @@ struct PopoverView: View {
                             Text(isCPU ? String(format: "%.1f", app.cpu) : formatBytes(app.memory))
                                 .font(.system(size: 11, design: .monospaced)).monospacedDigit().foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
-                        }.padding(.horizontal, 4).padding(.vertical, 5)
+                        }.padding(.horizontal, 4).padding(.vertical, 4)
                             .contentShape(Rectangle())
                             .background(model.selectedAppID == app.id ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     }.buttonStyle(RowButtonStyle())
@@ -297,7 +578,7 @@ struct PopoverView: View {
                 }
             }
             Text(isCPU ? "App CPU: 100% = one core. Helpers are grouped." : "Physical footprint · app helpers are grouped.")
-                .font(.system(size: 9)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                .font(.system(size: 9)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 5)
         }
     }
 
@@ -386,6 +667,35 @@ struct PopoverView: View {
             Spacer()
             Text("EVERY 3s").font(.system(size: 8, design: .monospaced)).tracking(0.7).foregroundStyle(.secondary)
         }.padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
+/// Staggered amorphous-glass resolve: each section blurs into focus on a spring after a short offset.
+private struct GlassReveal: ViewModifier {
+    let order: Int
+    let animate: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        let visible = !animate || reduceMotion || shown
+        content
+            .opacity(visible ? 1 : 0)
+            .blur(radius: visible ? 0 : 7)
+            .scaleEffect(visible ? 1 : 0.975)
+            .offset(y: visible ? 0 : 4)
+            .onAppear {
+                guard animate, !reduceMotion, !shown else { return }
+                withAnimation(.spring(duration: 0.38, bounce: 0.14).delay(Double(order) * 0.05)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+private extension View {
+    func glassReveal(order: Int, animate: Bool) -> some View {
+        modifier(GlassReveal(order: order, animate: animate))
     }
 }
 

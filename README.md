@@ -53,7 +53,7 @@ Tools appear on their own once they're set up on the Mac. Nothing extra is downl
 | GitHub Copilot | Chat, completions, premium % (once you've used it) | `gh api /copilot_internal/user` with your GitHub CLI login (unofficial endpoint) |
 | Gemini CLI | Tokens, last 5 hours and 7 days | Local session files in `~/.gemini/tmp` |
 | Cursor (and Grok Bot, same account) | Included usage % for the current period (weekly or monthly) | The Cursor app's own sign-in, read-only (unofficial endpoint). Cursor encrypts it, so click Connect in + Add once and choose Always Allow when macOS asks; the key is passed to the reader in memory and never saved |
-| Antigravity | The most-used model's limit % | What Antigravity IDE saves while it's open (the main Antigravity app keeps limits private) |
+| Antigravity | 5-hour and weekly % | `agy usage --json` via the official Antigravity CLI (shares your desktop login), falling back to Antigravity IDE's local database |
 | Neon | Compute hours vs your limit (Free plan's 100 h, or a project quota) | Neon API key in + Add → Neon → Add key |
 | OpenAI API | $ this month | Costs API, admin key in + Add → API billing (advanced) |
 | Anthropic API | $ this month | Cost API, admin key in + Add → API billing (advanced) |
@@ -68,6 +68,16 @@ Deciding between a plan and API billing? This adds up every Claude Code and Code
 
 ```sh
 /usr/bin/python3 ~/Applications/Pulse.app/Contents/Resources/usage_bridge.py tokens
+```
+
+## MCP server (AI status + timers)
+
+Pulse bundles a zero-dependency stdio MCP server (`~/Applications/Pulse.app/Contents/Resources/pulse_mcp.py`) so Codex, Claude Code, and Antigravity can read live CPU/memory/allowance status (`pulse_status`) and start, lap, pause, or stop timers and stopwatches (`clock_start`, `clock_lap`, `clock_control`, `clock_list`).
+
+The installer offers to register it automatically, or run it anytime:
+
+```sh
+/usr/bin/python3 scripts/install-mcp.py
 ```
 
 ## Privacy

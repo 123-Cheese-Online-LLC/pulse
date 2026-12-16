@@ -97,6 +97,9 @@ else
 fi
 defaults write co.123cheese.pulsebar claudeOnboardingDone -bool true  # Already handled here; skip the in-app card.
 ok "codex, copilot and gemini are detected automatically"
+if ask "connect Pulse MCP (status + timers) to Codex, Claude & Antigravity? [Y/n]" y; then
+  out=$(/usr/bin/python3 scripts/install-mcp.py) && ok "$out"
+fi
 
 # 4. Launch
 section "launching"

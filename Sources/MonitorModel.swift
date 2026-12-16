@@ -15,7 +15,11 @@ private final class LockedFlag: @unchecked Sendable {
 final class MonitorModel: ObservableObject {
     @Published var snapshot: Snapshot?
     @Published var accountUsage: [ProviderUsage] = []
+    @Published var clocks: [ClockEntry] = []
+    @Published var clockNow = Date().timeIntervalSince1970
     private let accounts = AccountUsage()
+    private let clockStore = ClockStore()
+    private var clockTickTimer: Timer?
     @Published var cpuHistory = History()
     @Published var memoryHistory = History()
     @Published var selectedMetric: Metric = .cpu { didSet { rebuildSortedApps() } }
@@ -70,8 +74,13 @@ final class MonitorModel: ObservableObject {
     func setPanelVisible(_ visible: Bool) {
         panelVisible = visible
         updateProcessSamplingFlag()
-        guard visible else { return }
+        guard visible else {
+            clockTickTimer?.invalidate()
+            clockTickTimer = nil
+            return
+        }
         accountUsage = accounts.read(force: true)
+        refreshClocks(force: true)
         let sampler = self.sampler
         let flag = self.sampleProcessesFlag
         queue.async { [weak self] in
@@ -140,6 +149,7 @@ final class MonitorModel: ObservableObject {
         accounts.refreshIfNeeded()
         Updater.shared.checkIfDue()
         accountUsage = accounts.read()
+        refreshClocks()
         watchForBrokenReaders()
         accounts.publish(snapshot, providers: accountUsage, pressure: pressure, cpuHistory: cpuHistory.values)
         if let error = accounts.writeError { message = error }
@@ -241,6 +251,54 @@ final class MonitorModel: ObservableObject {
         }
     }
     func connectCursor() { accounts.connectCursor() }
+    func startStopwatch(label: String = "Stopwatch") {
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        applyClocks(clockStore.start(kind: "stopwatch", label: name.isEmpty ? "Stopwatch" : name))
+    }
+    func startTimer(minutes: Double, label: String = "") {
+        guard minutes > 0 else { return }
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = minutes == minutes.rounded() ? "\(Int(minutes))m timer" : String(format: "%.1fm timer", minutes)
+        applyClocks(clockStore.start(kind: "timer", label: name.isEmpty ? fallback : name, durationSeconds: minutes * 60))
+    }
+    func toggleClockPause(_ id: String) { applyClocks(clockStore.togglePause(id: id)) }
+    func lapClock(_ id: String) { applyClocks(clockStore.lap(id: id)) }
+    func deleteClock(_ id: String) { applyClocks(clockStore.delete(id: id)) }
+    func clearClocks() { applyClocks(clockStore.clearAll()) }
+
+    private func refreshClocks(force: Bool = false) {
+        let next = clockStore.read(force: force)
+        if next != clocks { clocks = next }
+        let now = Date().timeIntervalSince1970
+        for clock in clocks where clock.isRunning && clock.isExpired(at: now) {
+            if let dur = clock.durationSeconds {
+                Notifier.post(id: "clock-\(clock.id)-\(Int(clock.createdAt))",
+                              title: "\(clock.label) finished",
+                              body: "Timer reached \(formatClockDuration(dur)).")
+            }
+        }
+        syncClockTickTimer()
+    }
+
+    private func applyClocks(_ next: [ClockEntry]) {
+        clocks = next
+        clockNow = Date().timeIntervalSince1970
+        syncClockTickTimer()
+    }
+
+    /// Ticks once per second only while the panel is open and a clock is running (0% idle CPU when closed).
+    private func syncClockTickTimer() {
+        let needsTick = panelVisible && clocks.contains(where: \.isRunning)
+        if needsTick && clockTickTimer == nil {
+            clockNow = Date().timeIntervalSince1970
+            clockTickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.clockNow = Date().timeIntervalSince1970 }
+            }
+        } else if !needsTick && clockTickTimer != nil {
+            clockTickTimer?.invalidate()
+            clockTickTimer = nil
+        }
+    }
     func openApp(_ usage: AppUsage) { runningApp(for: usage)?.activate() }
     /// What stopping this row would do. Apps quit normally, Finder relaunches, and background
     /// processes can be stopped only when they're yours and not part of the login session.
